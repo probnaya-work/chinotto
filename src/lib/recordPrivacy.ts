@@ -33,9 +33,26 @@ export async function authenticateRecord(action: 'unlock' | 'enable' | 'disable'
     const next = await invoke<Protection>('privacy_authenticate', { action });
     publish({ ...next, ready: true, error: null });
     return recordCanRead() && next.epoch === state.epoch;
-  } catch {
+  } catch (error) {
     await refreshProtection();
-    publish({ error: 'Could not authenticate. Use your Mac password or try again.' });
+    let message: string;
+    switch (error) {
+      case 'auth_cancelled':
+        message = 'Authentication was cancelled. You can try again.';
+        break;
+      case 'auth_interrupted':
+        message = 'Authentication was interrupted. Return to Chinotto and try again.';
+        break;
+      case 'auth_unavailable':
+        message = 'macOS authentication is unavailable. Reopen Chinotto and try again.';
+        break;
+      case 'auth_failed':
+        message = 'macOS could not verify your identity. Try again or choose Use Password in the macOS dialog.';
+        break;
+      default:
+        message = 'Chinotto could not complete authentication. Try again.';
+    }
+    publish({ error: message });
     return false;
   } finally { publish({ busy: false }); }
 }

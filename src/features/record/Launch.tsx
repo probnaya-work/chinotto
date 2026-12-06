@@ -104,6 +104,7 @@ export function Launch({ phase, visible }: { phase: LaunchPhase; visible: boolea
 
   return (
     <div
+      aria-hidden={!visible || undefined}
       style={{
         position: "fixed",
         inset: 0,
@@ -114,8 +115,8 @@ export function Launch({ phase, visible }: { phase: LaunchPhase; visible: boolea
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        // While it is leaving it must not swallow a click meant for the record underneath.
-        pointerEvents: leaving ? "none" : "auto",
+        // A locked Record displays its own controls while the launch layer stays invisible.
+        pointerEvents: visible && !leaving ? "auto" : "none",
         // Invisible but already centred until the record resolves: nothing flashes, and
         // nothing moves into place when it appears.
         opacity: visible ? 1 : 0,

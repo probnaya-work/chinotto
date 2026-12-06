@@ -138,7 +138,7 @@ export function Settings(props: SettingsProps) {
         </Row>
 
         {props.protection ? <Row label="device protection"><Stack>
-          <div>Touch ID or Mac password · {props.protection.enabled ? 'on' : 'off'}</div>
+          <div>macOS authentication · {props.protection.enabled ? 'on' : 'off'}</div>
           <div>{props.protection.error ?? 'protect reading. capture stays open. this does not encrypt the database or exported copies.'}</div>
           <Verb disabled={props.protection.busy} onClick={props.protection.onToggle}>
             {props.protection.busy ? 'authenticating…' : props.protection.enabled ? 'turn off ›' : 'turn on ›'}

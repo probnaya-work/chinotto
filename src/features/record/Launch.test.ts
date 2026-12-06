@@ -1,5 +1,8 @@
+import { render, screen } from "@testing-library/react";
+import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import {
+  Launch,
   LAUNCH_EXIT_MS,
   LAUNCH_EXIT_REDUCED_MS,
   LAUNCH_HOLD_MS,
@@ -7,6 +10,18 @@ import {
   launchExitMs,
   launchHoldMs,
 } from "./Launch";
+
+it("keeps the invisible launch layer out of the locked Record's input path", () => {
+  const { container, rerender } = render(createElement(Launch, { phase: "mark", visible: false }));
+  expect(container.firstElementChild).toHaveStyle({ pointerEvents: "none" });
+  expect(screen.queryByRole("img", { name: "Chinotto" })).toBeNull();
+
+  rerender(createElement(Launch, { phase: "mark", visible: true }));
+  expect(container.firstElementChild).toHaveStyle({ pointerEvents: "auto" });
+
+  rerender(createElement(Launch, { phase: "leaving", visible: true }));
+  expect(container.firstElementChild).toHaveStyle({ pointerEvents: "none" });
+});
 
 describe("the launch hold", () => {
   it("holds the rest of the window when the record was quick", () => {

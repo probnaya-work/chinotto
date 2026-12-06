@@ -1,5 +1,6 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { LockedRecord } from '../features/record/LockedRecord';
 const harness = vi.hoisted(() => ({ invoke: vi.fn(), event: null as null | ((event: { payload: unknown }) => void) }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: harness.invoke }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (_: string, fn: typeof harness.event) => { harness.event = fn; return () => {}; }) }));
@@ -19,9 +20,38 @@ it('starts protected without prompting and stays hidden on cancellation', async 
   await waitFor(() => expect(result.current.ready).toBe(true));
   expect(recordCanRead()).toBe(false);
   expect(harness.invoke.mock.calls.some(([c]) => c === 'privacy_authenticate')).toBe(false);
-  harness.invoke.mockRejectedValueOnce(new Error('cancel'));
+  harness.invoke.mockRejectedValueOnce('auth_cancelled');
   await act(async () => { expect(await authenticateRecord()).toBe(false); });
   expect(recordCanRead()).toBe(false);
+  expect(result.current.error).toBe('Authentication was cancelled. You can try again.');
+  expect(result.current.busy).toBe(false);
+});
+it('opens system authentication from the locked view and enables retry after cancellation', async () => {
+  let cancel!: (error: string) => void;
+  harness.invoke.mockImplementation(async (command) => {
+    if (command === 'privacy_authenticate') {
+      return new Promise((_, reject) => { cancel = reject; });
+    }
+    if (command === 'privacy_state') return { enabled: true, locked: true, epoch, busy: false };
+    return undefined;
+  });
+
+  function LockedView() {
+    const protection = useRecordPrivacy();
+    return <LockedRecord protection={protection} words="" onWords={vi.fn()} capture={vi.fn()} voice={{}} />;
+  }
+
+  render(<LockedView />);
+  expect(screen.getByText(/touch id or apple watch/i)).toBeVisible();
+  const unlock = screen.getByRole('button', { name: /unlock record/i });
+  fireEvent.click(unlock);
+  expect(harness.invoke).toHaveBeenCalledWith('privacy_authenticate', { action: 'unlock' });
+  expect(unlock).toHaveAccessibleName(/unlock record/i);
+  expect(unlock).toBeDisabled();
+  expect(screen.getByRole('status')).toHaveTextContent('Follow the authentication prompt from macOS.');
+
+  await act(async () => cancel('auth_cancelled'));
+  expect(unlock).toBeEnabled();
 });
 it('rejects late authentication success after a newer native lock event', async () => {
   renderHook(() => useRecordPrivacy());

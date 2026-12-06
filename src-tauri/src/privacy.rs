@@ -13,8 +13,15 @@ pub struct Snapshot {
 struct Session {
     snapshot: Snapshot,
     path: PathBuf,
+    authentication_interrupted: bool,
 }
 pub struct Privacy(Mutex<Session>);
+
+#[derive(Clone, Copy)]
+enum LockReason {
+    FocusLost,
+    InterruptAuthentication,
+}
 
 impl Privacy {
     fn load(path: PathBuf) -> Self {
@@ -25,6 +32,7 @@ impl Privacy {
         };
         Self(Mutex::new(Session {
             path,
+            authentication_interrupted: false,
             snapshot: Snapshot {
                 enabled,
                 locked: enabled,
@@ -39,27 +47,32 @@ impl Privacy {
             .map(|s| s.snapshot)
             .map_err(|_| "device protection unavailable".into())
     }
-    fn lock(&self) {
+    fn lock(&self, reason: LockReason) {
         if let Ok(mut session) = self.0.lock() {
             if session.snapshot.enabled || session.snapshot.busy {
                 session.snapshot.epoch += 1;
             }
             session.snapshot.locked = session.snapshot.enabled;
+            if matches!(reason, LockReason::InterruptAuthentication) {
+                session.authentication_interrupted = true;
+            }
         }
     }
-    fn begin(&self) -> Result<u64, String> {
+    fn begin(&self) -> Result<(), String> {
         let mut session = self.0.lock().map_err(|_| "device protection unavailable")?;
         if session.snapshot.busy {
             return Err("authentication already in progress".into());
         }
+        session.authentication_interrupted = false;
         session.snapshot.busy = true;
-        Ok(session.snapshot.epoch)
+        Ok(())
     }
-    fn finish(&self, action: &str, epoch: u64, authenticated: bool) -> Result<Snapshot, String> {
+    fn finish(&self, action: &str, authenticated: Result<(), &str>) -> Result<Snapshot, String> {
         let mut session = self.0.lock().map_err(|_| "device protection unavailable")?;
         session.snapshot.busy = false;
-        if !authenticated || session.snapshot.epoch != epoch {
-            return Err("authentication cancelled or expired".into());
+        authenticated?;
+        if session.authentication_interrupted {
+            return Err("auth_interrupted".into());
         }
         match action {
             "enable" | "disable" => {
@@ -225,7 +238,7 @@ pub fn allowed_while_locked(command: &str) -> bool {
     )
 }
 
-pub fn lock_app(app: &tauri::AppHandle) {
+fn lock_for(app: &tauri::AppHandle, reason: LockReason) {
     #[cfg(target_os = "macos")]
     if app
         .state::<Privacy>()
@@ -235,8 +248,12 @@ pub fn lock_app(app: &tauri::AppHandle) {
     {
         mac::conceal(app);
     }
-    app.state::<Privacy>().lock();
+    app.state::<Privacy>().lock(reason);
     announce(app);
+}
+
+pub fn lock_app(app: &tauri::AppHandle) {
+    lock_for(app, LockReason::InterruptAuthentication);
 }
 
 fn announce(app: &tauri::AppHandle) {
@@ -252,57 +269,89 @@ pub fn privacy_state(privacy: tauri::State<Privacy>) -> Result<Snapshot, String>
     privacy.snapshot()
 }
 
-#[tauri::command(async)]
-pub fn privacy_authenticate(app: tauri::AppHandle, action: String) -> Result<Snapshot, String> {
-    if !matches!(action.as_str(), "unlock" | "enable" | "disable") {
-        return Err("unknown protection action".into());
-    }
-    let epoch = app.state::<Privacy>().begin()?;
+#[tauri::command]
+pub async fn privacy_authenticate(
+    app: tauri::AppHandle,
+    action: String,
+) -> Result<Snapshot, String> {
+    let action = match action.as_str() {
+        "unlock" => "unlock",
+        "enable" => "enable",
+        "disable" => "disable",
+        _ => return Err("unknown protection action".into()),
+    };
+    app.state::<Privacy>().begin()?;
     announce(&app);
-    let authenticated = authenticate();
-    let result = app
-        .state::<Privacy>()
-        .finish(&action, epoch, authenticated.is_ok());
-    announce(&app);
-    authenticated?;
+    let authenticated = tauri::async_runtime::spawn_blocking(authenticate)
+        .await
+        .unwrap_or(Err("auth_interrupted"));
+    #[cfg(target_os = "macos")]
+    return mac::finish_on_main_thread(app, action, authenticated).await;
+    #[cfg(not(target_os = "macos"))]
+    finish_authentication(&app, action, authenticated)
+}
+
+fn finish_authentication(
+    app: &tauri::AppHandle,
+    action: &str,
+    authenticated: Result<(), &str>,
+) -> Result<Snapshot, String> {
+    let result = app.state::<Privacy>().finish(action, authenticated);
+    announce(app);
     result
 }
 
 #[cfg(target_os = "macos")]
-fn authenticate() -> Result<(), String> {
+fn authenticate() -> Result<(), &'static str> {
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_foundation::{NSError, NSString};
-    use objc2_local_authentication::{LAContext, LAPolicy};
+    use objc2_local_authentication::{LAContext, LAError, LAErrorDomain, LAPolicy};
     let (tx, rx) = std::sync::mpsc::channel();
     // SAFETY: LAContext supports evaluation off the main thread. The sendable reply
     // captures only a channel sender and copies the result before the OS callback returns.
     unsafe {
         let context = LAContext::new();
         let policy = LAPolicy::DeviceOwnerAuthentication;
-        context
-            .canEvaluatePolicy_error(policy)
-            .map_err(|e| format!("device authentication unavailable: {}", e.code()))?;
-        let reply = RcBlock::new(move |success: Bool, _error: *mut NSError| {
-            let _ = tx.send(success.as_bool());
+        context.canEvaluatePolicy_error(policy).map_err(|error| {
+            log::warn!("Device authentication unavailable (code {})", error.code());
+            "auth_unavailable"
+        })?;
+        let reply = RcBlock::new(move |success: Bool, error: *mut NSError| {
+            let result = if success.as_bool() {
+                Ok(())
+            } else if let Some(error) = error
+                .as_ref()
+                .filter(|error| *error.domain() == *LAErrorDomain)
+            {
+                match LAError(error.code()) {
+                    LAError::UserCancel => Err("auth_cancelled"),
+                    LAError::SystemCancel | LAError::AppCancel => Err("auth_interrupted"),
+                    _ => Err("auth_failed"),
+                }
+            } else {
+                Err("auth_failed")
+            };
+            let _ = tx.send(result);
         });
         context.evaluatePolicy_localizedReason_reply(
             policy,
-            &NSString::from_str("open your Chinotto Record"),
+            &NSString::from_str("unlock your Record"),
             &reply,
         );
         // Retain the context until completion; dropping it would cancel the OS prompt.
-        let success = rx.recv().map_err(|_| "device authentication interrupted")?;
-        if success {
-            Ok(())
-        } else {
-            Err("device authentication cancelled or failed".into())
+        match rx.recv_timeout(std::time::Duration::from_secs(120)) {
+            Ok(result) => result,
+            Err(_) => {
+                context.invalidate();
+                Err("auth_interrupted")
+            }
         }
     }
 }
 #[cfg(not(target_os = "macos"))]
-fn authenticate() -> Result<(), String> {
-    Err("device protection is available on macOS".into())
+fn authenticate() -> Result<(), &'static str> {
+    Err("auth_unavailable")
 }
 
 #[tauri::command]
@@ -348,11 +397,17 @@ mod mac {
     use objc2::{rc::Retained, runtime::ProtocolObject, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
         NSAccessibility, NSApplication, NSApplicationDidBecomeActiveNotification,
-        NSApplicationWillResignActiveNotification, NSAutoresizingMaskOptions, NSBox, NSBoxType,
-        NSColor, NSWindow, NSWindowWillMiniaturizeNotification,
+        NSApplicationWillHideNotification, NSApplicationWillResignActiveNotification,
+        NSAutoresizingMaskOptions, NSBox, NSBoxType, NSColor, NSRunningApplication, NSWindow,
+        NSWindowWillMiniaturizeNotification, NSWorkspace, NSWorkspaceApplicationKey,
+        NSWorkspaceDidActivateApplicationNotification, NSWorkspaceScreensDidSleepNotification,
+        NSWorkspaceSessionDidResignActiveNotification,
     };
-    use objc2_foundation::{NSNotificationCenter, NSObjectProtocol, NSOperationQueue};
+    use objc2_foundation::{
+        NSNotification, NSNotificationCenter, NSObjectProtocol, NSOperationQueue,
+    };
     use std::cell::RefCell;
+
     thread_local! {
         static COVERS: RefCell<std::collections::HashMap<String, Retained<NSBox>>> = RefCell::new(Default::default());
         static OBSERVERS: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(Vec::new()) };
@@ -415,47 +470,102 @@ mod mac {
             }
         });
     }
+
+    fn allows_authentication_focus(app: &NSRunningApplication) -> bool {
+        if app.processIdentifier() as u32 == std::process::id() {
+            return true;
+        }
+        // The system credential prompt activates its own app. Its focus change
+        // still locks reads, but a real app switch must expire the pending prompt.
+        app.bundleIdentifier()
+            .is_some_and(|id| id.to_string() == "com.apple.LocalAuthentication.UIAgent")
+            && app
+                .bundleURL()
+                .and_then(|url| url.path())
+                .is_some_and(|path| path.to_string().starts_with("/System/Library/"))
+    }
+
+    pub async fn finish_on_main_thread(
+        app: tauri::AppHandle,
+        action: &'static str,
+        authenticated: Result<(), &'static str>,
+    ) -> Result<Snapshot, String> {
+        let (reply, mut result) = tauri::async_runtime::channel(1);
+        let on_main = app.clone();
+        if app
+            .run_on_main_thread(move || {
+                let authenticated = authenticated.and_then(|()| {
+                    NSWorkspace::sharedWorkspace()
+                        .frontmostApplication()
+                        .filter(|frontmost| allows_authentication_focus(frontmost))
+                        .map(|_| ())
+                        .ok_or("auth_interrupted")
+                });
+                let _ = reply.try_send(finish_authentication(&on_main, action, authenticated));
+            })
+            .is_err()
+        {
+            return finish_authentication(&app, action, Err("auth_interrupted"));
+        }
+        result.recv().await.ok_or("auth_interrupted")?
+    }
+
     pub fn observe(app: tauri::AppHandle) {
         let center = NSNotificationCenter::defaultCenter();
+        let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
         let lost = app.clone();
-        let resign = RcBlock::new(move |_| {
-            if lost
-                .state::<Privacy>()
-                .snapshot()
-                .map(|s| s.enabled)
-                .unwrap_or(true)
-            {
-                conceal(&lost);
+        let resign = RcBlock::new(move |_| lock_for(&lost, LockReason::FocusLost));
+        let interrupted = app.clone();
+        let interrupt = RcBlock::new(move |_| lock_app(&interrupted));
+        let switched = app.clone();
+        let activate = RcBlock::new(move |notification: std::ptr::NonNull<NSNotification>| {
+            // SAFETY: Notification Center supplies a live notification for this call.
+            let notification = unsafe { notification.as_ref() };
+            let next = notification
+                .userInfo()
+                .and_then(|info| info.objectForKey(unsafe { NSWorkspaceApplicationKey }))
+                .and_then(|object| object.downcast::<NSRunningApplication>().ok());
+            if !next.as_deref().is_some_and(allows_authentication_focus) {
+                let state = switched.state::<Privacy>().snapshot();
+                if state.map_or(true, |s| s.busy || s.enabled && !s.locked) {
+                    lock_app(&switched);
+                }
             }
-            lost.state::<Privacy>().lock();
-            announce(&lost);
         });
         let active = RcBlock::new(move |_| announce(&app));
         // SAFETY: these AppKit notifications are delivered on the main operation queue.
         // Blocks own only Send AppHandles; observer tokens live until process termination.
         unsafe {
-            let a = center.addObserverForName_object_queue_usingBlock(
-                Some(NSApplicationWillResignActiveNotification),
-                None,
-                Some(&NSOperationQueue::mainQueue()),
-                &resign,
-            );
-            let b = center.addObserverForName_object_queue_usingBlock(
-                Some(NSApplicationDidBecomeActiveNotification),
-                None,
-                Some(&NSOperationQueue::mainQueue()),
-                &active,
-            );
-            let c = center.addObserverForName_object_queue_usingBlock(
-                Some(NSWindowWillMiniaturizeNotification),
-                None,
-                Some(&NSOperationQueue::mainQueue()),
-                &resign,
-            );
             OBSERVERS.with_borrow_mut(|tokens| {
-                tokens.push(a);
-                tokens.push(b);
-                tokens.push(c);
+                let queue = NSOperationQueue::mainQueue();
+                for (center, name, block) in [
+                    (&center, NSApplicationWillResignActiveNotification, &*resign),
+                    (&center, NSApplicationDidBecomeActiveNotification, &*active),
+                    (&center, NSApplicationWillHideNotification, &*interrupt),
+                    (&center, NSWindowWillMiniaturizeNotification, &*interrupt),
+                    (
+                        &workspace,
+                        NSWorkspaceDidActivateApplicationNotification,
+                        &*activate,
+                    ),
+                    (
+                        &workspace,
+                        NSWorkspaceScreensDidSleepNotification,
+                        &*interrupt,
+                    ),
+                    (
+                        &workspace,
+                        NSWorkspaceSessionDidResignActiveNotification,
+                        &*interrupt,
+                    ),
+                ] {
+                    tokens.push(center.addObserverForName_object_queue_usingBlock(
+                        Some(name),
+                        None,
+                        Some(&queue),
+                        block,
+                    ));
+                }
             });
         }
     }
@@ -487,36 +597,52 @@ mod tests {
     #[test]
     fn auth_is_single_flight_and_old_success_cannot_unlock() {
         let p = session(true);
-        let epoch = p.begin().unwrap();
+        p.begin().unwrap();
         assert!(p.begin().is_err());
-        p.lock();
-        assert!(p.finish("unlock", epoch, true).is_err());
+        p.lock(LockReason::FocusLost);
+        p.lock(LockReason::InterruptAuthentication);
+        assert_eq!(p.finish("unlock", Ok(())).unwrap_err(), "auth_interrupted");
         assert!(p.snapshot().unwrap().locked);
         assert!(!p.snapshot().unwrap().busy);
     }
     #[test]
+    fn system_prompt_focus_loss_keeps_reads_locked_until_authentication_succeeds() {
+        let p = session(true);
+        p.begin().unwrap();
+        p.lock(LockReason::FocusLost);
+        let locked = p.snapshot().unwrap();
+        assert!(locked.locked);
+        assert!(locked.busy);
+        assert_eq!(locked.epoch, 1);
+        let unlocked = p.finish("unlock", Ok(())).unwrap();
+        assert!(!unlocked.locked);
+        assert!(!unlocked.busy);
+        assert_eq!(unlocked.epoch, locked.epoch);
+    }
+    #[test]
     fn background_does_not_interrupt_reading_with_protection_off() {
         let p = session(false);
-        p.lock();
+        p.lock(LockReason::InterruptAuthentication);
         assert_eq!(p.snapshot().unwrap().epoch, 0);
         assert!(!p.snapshot().unwrap().locked);
-        let epoch = p.begin().unwrap();
-        p.lock();
-        assert!(p.finish("enable", epoch, true).is_err());
+        p.begin().unwrap();
+        p.lock(LockReason::InterruptAuthentication);
+        assert!(p.finish("enable", Ok(())).is_err());
         assert!(!p.snapshot().unwrap().enabled);
     }
     #[test]
     fn cancellations_keep_setting_and_success_persists() {
         let p = session(false);
-        let epoch = p.begin().unwrap();
-        assert!(p.finish("enable", epoch, false).is_err());
+        p.begin().unwrap();
+        assert!(p.finish("enable", Err("auth_cancelled")).is_err());
         assert!(!p.snapshot().unwrap().enabled);
-        let epoch = p.begin().unwrap();
-        p.finish("enable", epoch, true).unwrap();
+        p.begin().unwrap();
+        p.lock(LockReason::FocusLost);
+        p.finish("enable", Ok(())).unwrap();
         let path = p.0.lock().unwrap().path.clone();
         assert!(Privacy::load(path.clone()).snapshot().unwrap().locked);
-        let epoch = p.begin().unwrap();
-        assert!(p.finish("disable", epoch, false).is_err());
+        p.begin().unwrap();
+        assert!(p.finish("disable", Err("auth_cancelled")).is_err());
         assert!(p.snapshot().unwrap().enabled);
         std::fs::remove_file(path).unwrap();
     }
@@ -547,8 +673,8 @@ mod tests {
         let export =
             ProtectedExport::stage(destination.clone(), p.snapshot().unwrap().epoch).unwrap();
         std::fs::write(&export.temporary, "private replacement").unwrap();
-        let epoch = p.begin().unwrap();
-        p.finish("enable", epoch, true).unwrap();
+        p.begin().unwrap();
+        p.finish("enable", Ok(())).unwrap();
         assert!(export.commit_for_session(&p).is_err());
         assert_eq!(
             std::fs::read_to_string(&destination).unwrap(),

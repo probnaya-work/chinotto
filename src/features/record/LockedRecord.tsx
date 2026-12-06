@@ -9,18 +9,31 @@ export function LockedRecord({ protection, words, onWords, capture, voice }: {
   capture: (body: string) => Promise<unknown>;
   voice: Pick<CaptureProps, 'onStartSpeaking' | 'onReleaseSpeaking' | 'speaking' | 'speakingLocked' | 'speakingSeconds' | 'onFinishSpeaking' | 'transcript'>;
 }) {
-  const [message, setMessage] = useState('the record is locked. a new thought can still land.');
+  const [message, setMessage] = useState('Your Record is locked. You can still capture a thought.');
   const [settings, setSettings] = useState(false);
   return <div>
-    <div style={{ ...metaStyle(), marginBottom: 20 }} role="status">{protection.error ?? message}</div>
+    <div style={{ ...metaStyle(), marginBottom: 20 }}>
+      <div role="status">
+        {protection.busy ? 'Follow the authentication prompt from macOS.' : protection.error ?? message}
+      </div>
+      <div id="record-unlock-help" style={{ marginTop: 8 }}>
+        Use Touch ID or Apple Watch when prompted. Choose Use Password to enter your Mac password.
+      </div>
+    </div>
     <div style={{ display: 'flex', gap: 24, marginBottom: 38 }}>
-      <Verb disabled={protection.busy} onClick={() => void authenticateRecord()}>
-        {protection.busy ? 'authenticating…' : 'open the record ›'}
+      <Verb
+        filled
+        style={{ minHeight: 40, padding: '6px 14px', borderRadius: 4 }}
+        aria-describedby="record-unlock-help"
+        disabled={protection.busy}
+        onClick={() => void authenticateRecord()}
+      >
+        Unlock Record ›
       </Verb>
       <Verb onClick={() => setSettings((open) => !open)}>device protection</Verb>
     </div>
     {settings ? <div style={{ ...metaStyle(), marginBottom: 32 }}>
-      <p>Touch ID or your Mac password protects reading. Capture stays open. This does not encrypt the database or exported copies.</p>
+      <p>macOS authentication protects reading. Capture stays open. This does not encrypt the database or exported copies.</p>
       <Verb disabled={protection.busy} onClick={() => void authenticateRecord(protection.enabled ? 'disable' : 'enable')}>
         {protection.enabled ? 'turn protection off ›' : 'turn protection on ›'}
       </Verb>
