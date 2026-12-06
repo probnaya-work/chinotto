@@ -451,7 +451,14 @@ and Mac password instructions before clicking.
 
 Built and audited the signed `Chinotto-3.1.2-3.1.3-mas.pkg`. The extracted payload
 matched the audited application and reported `app.chinotto`, version 3.1.2,
-build 3.1.3. The package is staged locally for Transporter.
+build 3.1.3.
+
+Apple validation passed. The owner authorized upload, and Apple accepted delivery
+`7e7c1563-d649-4795-b099-c9022aa8f095` on 6 December at 22:53 Lisbon time.
+The delivery status reported `VALID`, `APP_STORE_ELIGIBLE`, and presence in
+App Store Connect. A read-back of App Store Connect confirmed macOS 3.1.2
+(3.1.3) under app `6763830030`. App Review submission and public release are
+separate steps.
 
 **What's New (en-US)**
 
