@@ -466,6 +466,13 @@ separate steps.
 > was on. The lock screen now explains the available macOS authentication methods
 > before the system dialog opens.
 
+The owner authorized App Review submission. Mac version `393c751e-ff6f-45f2-9826-2d315c68f01c`
+uses build 3.1.3 and carries forward the five approved screenshots. The en-US
+update text and a device-protection test scenario were saved before submission.
+Apple received submission `2c41e7fb-1f30-4c23-92a1-7a0399f7b9cc` on 6 December at
+23:39 Lisbon time. Both the submission and version reported `WAITING_FOR_REVIEW`.
+The version uses manual release.
+
 ## Later candidates
 
 Manual joining of existing moments, recent-line re-entry, Shortcuts/Action Button capture and local OCR stay candidates after these phases. They are not prerequisites for the current improvement cycle.
