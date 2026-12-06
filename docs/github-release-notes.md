@@ -4,6 +4,14 @@ These sections feed the **GitHub Release** description in CI (see `.github/workf
 
 Add **`## vX.Y.Z`** before you push tag **`vX.Y.Z`**.
 
+## v3.1.2
+
+Mac App Store build 3.1.3.
+
+- Fix an invisible launch view intercepting clicks on the locked Record.
+- Keep system authentication valid while the macOS prompt has focus. Switching to another app still locks the Record and cancels pending authentication.
+- Keep the Unlock Record label steady during authentication and explain Touch ID, Apple Watch and Mac password before the prompt opens.
+
 ## v3.1.1
 
 Planned Mac App Store build 3.1.2; confirm the build number is unused before upload.

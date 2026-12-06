@@ -412,6 +412,53 @@ App Store Connect confirms build `cedded75-b80a-46fb-9d83-51fb844a1612` is the
 replacement on the 3.1.0 version in **Waiting for Review**. The promotional text
 matches 3.0.2, the screenshots were retained, and release remains manual.
 
+### macOS Record unlock regression — 6 December 2026
+
+Reproduced on the installed App Store 3.1.1 build 3.1.2. The system authentication
+agent became the foreground app when it presented the prompt. Chinotto covered its
+windows and invalidated the pending request, so successful system authentication
+could leave the Record locked.
+
+The fix keeps read-session invalidation separate from authentication cancellation.
+Only Chinotto and the macOS authentication agent can retain a pending request.
+Switching to another app, hiding or minimizing Chinotto, or leaving the user
+session invalidates it. The locked view now explains Touch ID and the system
+password option.
+
+Verified the foreground app and its system bundle path during the installed
+prompt. All 233 Mac App Store Rust tests passed across two runs, including the
+export test with its own macOS sandbox. TypeScript, the frontend build, 216 Vitest
+tests and 14 Node tests passed. Exercise Touch ID and password in the replacement
+Mac App Store build before release.
+
+A local development copy, `Chinotto Unlock Check.app`, uses the separate
+`app.chinotto.unlock-qa` data directory. Mac window checks reproduced the missed
+mouse clicks on Unlock Record and Device Protection. The transparent launch
+layer was still accepting pointer input while the locked view was on screen.
+It now ignores pointers and is hidden from accessibility while invisible.
+In the rebuilt local copy, a mouse click opens Device Protection and a mouse
+click on Unlock Record starts the system authentication prompt. The owner
+confirmed that the Record opened in this local copy. Frontend tests cover the
+hidden launch layer and cancellation returning the button to a usable state.
+The installed App Store version still needs a replacement build.
+
+### Mac App Store update 3.1.2 — 6 December 2026
+
+App Store Connect listed 3.1.1 (3.1.2) as the current Mac release. Build 3.1.3
+was unused. The update keeps the Unlock Record label in place while macOS
+authenticates, with a separate status message and visible Touch ID, Apple Watch
+and Mac password instructions before clicking.
+
+Built and audited the signed `Chinotto-3.1.2-3.1.3-mas.pkg`. The extracted payload
+matched the audited application and reported `app.chinotto`, version 3.1.2,
+build 3.1.3. The package is staged locally for Transporter.
+
+**What's New (en-US)**
+
+> Fixed an issue that prevented the Record from unlocking when Device Protection
+> was on. The lock screen now explains the available macOS authentication methods
+> before the system dialog opens.
+
 ## Later candidates
 
 Manual joining of existing moments, recent-line re-entry, Shortcuts/Action Button capture and local OCR stay candidates after these phases. They are not prerequisites for the current improvement cycle.
