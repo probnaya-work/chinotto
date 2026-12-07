@@ -1,7 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 if (process.platform !== "win32") throw new Error("Run this Windows build command on Windows.");
@@ -35,11 +34,18 @@ const crtDirectory = redistRoots().flatMap((root) => {
 
 if (!crtDirectory) throw new Error("Could not find the x64 C++ runtime redistributable in Visual Studio.");
 
-// ONNX Runtime uses the C++ DLLs even when Rust links its own C runtime statically.
-const resources = Object.fromEntries(runtimeDlls.map((name) => [join(crtDirectory, name), name]));
-resources["resources/THIRD-PARTY-NOTICES.txt"] = "resources/THIRD-PARTY-NOTICES.txt";
-const temporaryDirectory = mkdtempSync(join(tmpdir(), "chinotto-windows-"));
+const tauriDirectory = fileURLToPath(new URL("../src-tauri/", import.meta.url));
+const target = join(tauriDirectory, "target");
+mkdirSync(target, { recursive: true });
+const temporaryDirectory = mkdtempSync(join(target, "windows-runtime-"));
 try {
+  // Use relative resource paths even when Visual Studio and the project are on different drives.
+  const resourceDirectory = relative(tauriDirectory, temporaryDirectory).split(sep).join("/");
+  const resources = { "resources/THIRD-PARTY-NOTICES.txt": "resources/THIRD-PARTY-NOTICES.txt" };
+  for (const name of runtimeDlls) {
+    copyFileSync(join(crtDirectory, name), join(temporaryDirectory, name));
+    resources[`${resourceDirectory}/${name}`] = name;
+  }
   const config = join(temporaryDirectory, "runtime.json");
   writeFileSync(config, JSON.stringify({ bundle: { resources } }));
   const tauri = fileURLToPath(new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
