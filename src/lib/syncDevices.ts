@@ -3,9 +3,7 @@
  *
  * Sync knew a user and not a device, so the sync surface had nothing truthful to list and
  * `remove` had nothing to revoke. This adds a device per install, additively: a collection
- * beside the entries the legacy contract already carries, which mobile neither reads nor
- * needs. Nothing about the `{id, text, created_at}` contract changes, so a rollback to the
- * previous binary leaves the record and the phone exactly as they were.
+ * beside the entries the legacy contract already carries, and shares it with mobile.
  *
  * A removed device is revoked rather than deleted. The row has to survive so the device
  * itself can find out it was removed — deleting it would look identical to never having
@@ -17,7 +15,6 @@ import {
   collection,
   deleteField,
   doc,
-  getDoc,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -39,11 +36,20 @@ export interface SyncDevice {
   isThisDevice: boolean;
 }
 
-let knownRevocation: { uid: string; revoked: boolean } | null = null;
+export type DesktopDeviceAccess = "checking" | "active" | "revoked";
+let deviceAccess: { uid: string; state: DesktopDeviceAccess } | null = null;
+let pausedUid: string | null = null;
 
-/** The last device check applies only to the account that was checked. */
-export function isThisDeviceKnownRevoked(): boolean {
-  return knownRevocation?.uid === uid() && knownRevocation.revoked;
+/** Each sync path must wait for the device watcher to verify the current account. */
+export function canSyncOnDesktopDevice(accountUid: string): boolean {
+  return pausedUid !== accountUid && deviceAccess?.uid === accountUid &&
+    deviceAccess.state === "active" && uid() === accountUid;
+}
+
+/** Suspends normal Record sync while this installation deletes the cloud copy. */
+export function pauseDesktopDeviceSync(accountUid: string): () => void {
+  pausedUid = accountUid;
+  return () => { pausedUid = null; };
 }
 
 /** How often a device says it is still here. */
@@ -74,8 +80,9 @@ function toDate(value: unknown): Date | null {
  */
 export async function registerThisDevice(): Promise<void> {
   const user = uid();
-  if (!user) return;
+  if (!user || !canSyncOnDesktopDevice(user)) return;
   const [id, name] = await thisDevice();
+  if (!canSyncOnDesktopDevice(user)) return;
   const db = getOrInitFirestore();
   await setDoc(
     doc(db, "users", user, "devices", id),
@@ -84,42 +91,48 @@ export async function registerThisDevice(): Promise<void> {
   );
 }
 
-/** Whether another device has removed this one from the record. */
-export async function isThisDeviceRevoked(): Promise<boolean> {
-  const user = uid();
-  if (!user) return false;
-  try {
-    const [id] = await thisDevice();
-    const snap = await getDoc(doc(getOrInitFirestore(), "users", user, "devices", id));
-    const revoked = Boolean(snap.data()?.revokedAt);
-    knownRevocation = { uid: user, revoked };
-    return revoked;
-  } catch {
-    // Not being able to ask is not the same as having been removed.
-    return isThisDeviceKnownRevoked();
-  }
-}
-
 /**
- * Watches the device list. Returns an unsubscribe, and calls back with `null` when sync is
- * not signed in — the surface then says so rather than showing an empty list, which would
- * read as "no devices" instead of "nothing to say yet".
+ * Watches the device list and allows Record sync only after a server-confirmed snapshot.
  */
-export function subscribeDevices(onChange: (devices: SyncDevice[] | null) => void): () => void {
+export function subscribeDevices(
+  onChange: (devices: SyncDevice[] | null) => void,
+  onAccessChange: (state: DesktopDeviceAccess) => void,
+): () => void {
   const user = uid();
   if (!user) {
     onChange(null);
     return () => {};
   }
+  const session: NonNullable<typeof deviceAccess> = { uid: user, state: "checking" };
+  deviceAccess = session;
+  onAccessChange(session.state);
   let stopped = false;
   let unsub: (() => void) | null = null;
+  const setAccess = (state: DesktopDeviceAccess) => {
+    if (stopped || deviceAccess !== session || uid() !== user || session.state === state) return;
+    session.state = state;
+    onAccessChange(state);
+  };
+  const onUnavailable = () => {
+    if (stopped) return;
+    if (session.state !== "revoked") setAccess("checking");
+    onChange(null);
+  };
 
   void thisDevice()
     .then(([selfId]) => {
       if (stopped) return;
       unsub = onSnapshot(
         collection(getOrInitFirestore(), "users", user, "devices"),
+        { includeMetadataChanges: true },
         (snap) => {
+          if (stopped || deviceAccess !== session || uid() !== user) return;
+          if (snap.metadata.fromCache) {
+            if (session.state !== "revoked") setAccess("checking");
+            return;
+          }
+          const self = snap.docs.find((d) => d.id === selfId);
+          setAccess(self?.data().revokedAt != null ? "revoked" : "active");
           const devices = snap.docs
             .map((d) => {
               const data = d.data();
@@ -138,13 +151,14 @@ export function subscribeDevices(onChange: (devices: SyncDevice[] | null) => voi
             .sort((a, b) => Number(b.isThisDevice) - Number(a.isThisDevice));
           onChange(devices);
         },
-        () => onChange(null),
+        onUnavailable,
       );
     })
-    .catch(() => onChange(null));
+    .catch(onUnavailable);
 
   return () => {
     stopped = true;
+    if (deviceAccess === session) deviceAccess = null;
     unsub?.();
   };
 }

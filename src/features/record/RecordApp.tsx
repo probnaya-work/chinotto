@@ -47,17 +47,19 @@ import {
   flushSyncTombstoneOutbox,
   startDesktopFirestoreIngest,
   startLocalEntriesFirestoreUploadOnAuth,
+  startPostSignInSync,
+  subscribeSyncAuth,
 } from "@/lib/desktopFirestoreSync";
 import { isFirebaseSyncConfigured } from "@/lib/firebaseConfig";
-import { IS_WINDOWS } from "@/lib/desktopPlatform";
+import { DESKTOP_DEVICE, IS_WINDOWS } from "@/lib/desktopPlatform";
 import { flushDesktopRecordMetadata } from "@/lib/recordMetadataSync";
-import { deleteCloudAccount, isSignedInForSync } from "@/lib/desktopFirestoreSync";
+import { deleteCloudAccount } from "@/lib/desktopFirestoreSync";
 import {
   HEARTBEAT_MS,
-  isThisDeviceRevoked,
   registerThisDevice,
   removeDevice,
   subscribeDevices,
+  type DesktopDeviceAccess,
   type SyncDevice,
 } from "@/lib/syncDevices";
 import { parseTextWithUrls } from "@/lib/urlInText";
@@ -151,13 +153,15 @@ function settingsSyncLine(
   pending: number,
 ): string {
   if (state === "error") return "off · sign-in needs attention.";
-  if (state === "off") return "off · the record is only on this mac.";
-  if (state === "connecting") return "connecting this mac…";
+  if (state === "off") return "off · working locally.";
+  if (state === "connecting") return `connecting ${DESKTOP_DEVICE}…`;
+  if (state === "checking") return "paused · waiting to verify this device.";
+  if (state === "revoked") return "off · this device was removed.";
   if (offline) return `on · offline, ${pending} waiting.`;
   const others = devices?.filter((d) => !d.isThisDevice) ?? [];
-  if (others.length === 1) return `on · this mac and ${others[0].name}.`;
-  if (others.length > 1) return `on · this mac and ${others.length} other devices.`;
-  return "on · only this mac so far.";
+  if (others.length === 1) return `on · ${DESKTOP_DEVICE} and ${others[0].name}.`;
+  if (others.length > 1) return `on · ${DESKTOP_DEVICE} and ${others.length} other devices.`;
+  return `on · only ${DESKTOP_DEVICE} so far.`;
 }
 
 /** Where you are standing, and what was here when you left the edge. */
@@ -235,22 +239,23 @@ export function RecordApp() {
   const [failedToSync, setFailedToSync] = useState(0);
   /** Set by "already done on the phone?", which is the manual way past step one. */
   const [phoneReady, setPhoneReady] = useState(false);
-  /** This mac was removed from the record by another device. */
-  const [revoked, setRevoked] = useState(false);
+  const [syncUid, setSyncUid] = useState<string | null>(null);
+  const [deviceAccess, setDeviceAccess] = useState<{ uid: string; state: DesktopDeviceAccess } | null>(null);
 
   const accountSurface = surface === "sync" || surface === "settings";
   const appleAuth = useAppleSyncOAuth({ active: accountSurface });
   const googleAuth = useDesktopGoogleAuth(accountSurface && !locked);
   const { cancel: cancelGoogleAuth, clearError: clearGoogleAuthError } = googleAuth;
-  const signedIn = isSignedInForSync();
+  const signedIn = syncUid !== null;
+  const access = deviceAccess && deviceAccess.uid === syncUid ? deviceAccess.state : "checking";
   const googleLinked = hasGoogleSignIn(appleAuth.user);
   const syncState: SyncState = appleAuth.busy || googleAuth.busy
     ? "connecting"
     : appleAuth.error || googleAuth.error
       ? "error"
-      : revoked || !signedIn
+      : !signedIn
         ? "off"
-        : "on";
+        : access === "active" ? "on" : access;
 
   // ---- what the record is doing --------------------------------------------------------
   const [justSaved, setJustSaved] = useState<{
@@ -452,35 +457,24 @@ export function RecordApp() {
     void api.lastBackupAt().then(setBackupAt).catch(() => setBackupAt(null));
   }, []);
 
-  /**
-   * This mac says it is here, and keeps saying so.
-   *
-   * Without a device row the sync surface has nothing truthful to list and `remove` has
-   * nothing to revoke — so registering is not a nicety, it is what makes the surface able
-   * to tell the truth at all.
-   */
+  useEffect(() => subscribeSyncAuth((user) => {
+    setSyncUid(user && !user.isAnonymous ? user.uid : null);
+  }), []);
+
   useEffect(() => {
-    if (!signedIn) return;
-    let stopped = false;
-    const beat = () => {
-      void registerThisDevice().catch(() => {});
-      void isThisDeviceRevoked()
-        .then((r) => {
-          if (!stopped) setRevoked(r);
-        })
-        .catch(() => {});
-    };
+    setDevices(null);
+    if (!syncUid) return;
+    return subscribeDevices(setDevices, (state) => setDeviceAccess({ uid: syncUid, state }));
+  }, [syncUid]);
+
+  useEffect(() => {
+    if (!syncUid || access !== "active") return;
+    const beat = () => void registerThisDevice().catch(() => {});
     beat();
     const id = setInterval(beat, HEARTBEAT_MS);
-    const stopDevices = subscribeDevices((d) => {
-      if (!stopped) setDevices(d);
-    });
-    return () => {
-      stopped = true;
-      clearInterval(id);
-      stopDevices();
-    };
-  }, [signedIn]);
+    startPostSignInSync();
+    return () => clearInterval(id);
+  }, [syncUid, access]);
 
   /** What the bridge still owes the other devices, and what was worded twice. */
   const refreshSyncFacts = useCallback(async () => {
@@ -719,7 +713,7 @@ export function RecordApp() {
     if (!isFirebaseSyncConfigured()) return;
 
     let stopped = false;
-    const stopIngest = startDesktopFirestoreIngest(() => {
+    const stopIngest = access === "active" ? startDesktopFirestoreIngest(() => {
       // Something arrived from another device; make it part of the Record.
       void (async () => {
         try {
@@ -729,8 +723,8 @@ export function RecordApp() {
           console.warn("[bridge] projecting after ingest failed", e);
         }
       })();
-    });
-    const stopUpload = startLocalEntriesFirestoreUploadOnAuth();
+    }) : undefined;
+    const stopUpload = access === "active" ? startLocalEntriesFirestoreUploadOnAuth() : undefined;
     const sendMetadata = () => void flushDesktopRecordMetadata();
     const metadataTimer = setInterval(sendMetadata, 15_000);
     sendMetadata();
@@ -749,11 +743,11 @@ export function RecordApp() {
 
     return () => {
       stopped = true;
-      stopIngest();
-      stopUpload();
+      stopIngest?.();
+      stopUpload?.();
       clearInterval(metadataTimer);
     };
-  }, [reload, locked]);
+  }, [reload, locked, access, syncUid]);
 
   // ---- leaving a fragment ---------------------------------------------------------------
 
@@ -1041,7 +1035,7 @@ export function RecordApp() {
             phoneReady={phoneReady}
             qrUrl="https://getchinotto.app/sync"
             onAlreadyDone={() => setPhoneReady(true)}
-            onContinueWithApple={IS_WINDOWS ? undefined : () => {
+            onContinueWithApple={IS_WINDOWS || signedIn ? undefined : () => {
               // Device registration belongs to the signed-in heartbeat above. Keeping it out
               // of the button's loading lifetime means a slow Firestore check-in can never
               // strand the Apple sign-in surface in its connecting state.
@@ -1049,7 +1043,7 @@ export function RecordApp() {
             }}
             onContinueWithGoogle={googleAuth.available && !signedIn
               ? () => { void googleAuth.run("sign-in"); } : undefined}
-            onLinkGoogle={googleAuth.available && signedIn && !googleLinked && !revoked
+            onLinkGoogle={googleAuth.available && access === "active" && !googleLinked
               ? () => { void googleAuth.run("link"); } : undefined}
             googleLinked={googleAuth.available && signedIn && googleLinked}
             onCancelSignIn={googleAuth.busy ? googleAuth.cancel : appleAuth.onCancelApple}
@@ -1092,7 +1086,7 @@ export function RecordApp() {
             syncLine={settingsSyncLine(syncState, !online, devices, pendingToSync)}
             syncVerb={syncState === "off" ? "set up" : syncState === "error" ? "fix" : "manage"}
             onOpenSync={() => setSurface("sync")}
-            hasAccount={isSignedInForSync()}
+            hasAccount={signedIn}
             googleAccount={googleLinked}
             microphone={microphone}
             onOpenSystemSettings={() => {

@@ -13,7 +13,6 @@ import {
   getOrInitApp,
   RECORD_PROFILE_MISMATCH,
   setDesktopRecordAccountUid,
-  startPostSignInSync,
 } from "./desktopFirestoreSync";
 
 const GOOGLE = "google.com";
@@ -79,7 +78,6 @@ export async function applyGoogleIdentity(
         throw new Error("Google sign-in finished, but the Firebase session was not saved.");
       }
       setDesktopRecordAccountUid(linked.uid);
-      startPostSignInSync();
       return linked;
     } catch (error) {
       return googleError(error);
@@ -107,7 +105,6 @@ export async function applyGoogleIdentity(
     if (auth.currentUser?.uid !== result.user.uid || auth.currentUser.isAnonymous) {
       throw new Error("Google sign-in finished, but the Firebase session was not saved.");
     }
-    startPostSignInSync();
     return result.user;
   } catch (error) {
     if (blocked) throw blocked;

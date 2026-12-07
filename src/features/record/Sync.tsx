@@ -19,7 +19,7 @@ import type { WordingConflict } from "../../lib/recordApi";
 import { DESKTOP_DEVICE } from "../../lib/desktopPlatform";
 import { Verb } from "./Verb";
 
-export type SyncState = "off" | "connecting" | "on" | "error";
+export type SyncState = "off" | "connecting" | "checking" | "revoked" | "on" | "error";
 
 export interface SyncProps {
   state: SyncState;
@@ -133,8 +133,8 @@ export function Sync(props: SyncProps) {
             {props.onContinueWithGoogle ? (
               <>
                 <Secondary>
-                  use the Google account linked to your Record. If you already sync with Apple,
-                  link Google in Sync on your iPhone or Mac first.
+                  use Google to open your linked Record or start your first one. If you already
+                  sync with Apple, link Google in Sync on your iPhone or Mac first.
                 </Secondary>
                 <div>
                   <Verb filled onClick={props.onContinueWithGoogle} style={signInButton}>
@@ -146,6 +146,14 @@ export function Sync(props: SyncProps) {
             {!props.onContinueWithApple && !props.onContinueWithGoogle ? (
               <Secondary>cloud sync is unavailable in this build.</Secondary>
             ) : null}
+          </>
+        ) : null}
+
+        {props.state === "checking" || props.state === "revoked" ? (
+          <>
+            <Head>{props.state === "revoked" ? "this device was removed." : "waiting to verify this device."}</Head>
+            <Secondary>your Record stays on {DESKTOP_DEVICE}. You can still capture and find.</Secondary>
+            <Verb quiet onClick={props.onStopSyncing}>sign out on {DESKTOP_DEVICE}</Verb>
           </>
         ) : null}
 

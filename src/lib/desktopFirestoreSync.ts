@@ -4,6 +4,7 @@ import {
   getAuth,
   linkWithCredential,
   onAuthStateChanged,
+  onIdTokenChanged,
   OAuthProvider,
   signInWithCredential,
   signOut,
@@ -63,6 +64,7 @@ import { backfillLocalThemesToRemote } from "./themeSyncBackfill";
 import { flushSyncUserThemeOutbox } from "./userThemeFlush";
 import { isThemesEnabled } from "./themeSettings";
 import { ingestDesktopRecordMetadata } from "./recordMetadataSync";
+import { canSyncOnDesktopDevice } from "./syncDevices";
 
 async function applyRecordMetadataRows(rows: SyncIngestRow[]): Promise<boolean> {
   let changed = false;
@@ -430,8 +432,10 @@ async function runFirestoreIngestBackfill(
 async function pullTombstonesFromServer(
   coll: CollectionReference<DocumentData>,
   onIngested: () => void,
+  stillSyncing: () => boolean,
   options: { force?: boolean; minIntervalMs?: number; onSessionAccessLost?: () => void } = {}
 ): Promise<void> {
+  if (!stillSyncing()) return;
   const force = options.force ?? false;
   const minMs = options.minIntervalMs ?? 2000;
   const now = Date.now();
@@ -447,10 +451,12 @@ async function pullTombstonesFromServer(
         ? query(coll, where("deletedAt", "!=", null), orderBy("deletedAt", "desc"), startAfter(cursor), limit(TOMBSTONE_QUERY_LIMIT))
         : tombstoneQuery(coll);
       const snap = await getDocs(page);
+      if (!stillSyncing()) return;
       if (snap.empty) break;
       const ids = snap.docs.map((d) => d.id);
       ids.forEach((id) => seen.add(id));
       const removed = await applyRemoteTombstonesById(ids);
+      if (!stillSyncing()) return;
       if (removed > 0) onIngested();
       cursor = snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot<DocumentData>;
       if (snap.docs.length < TOMBSTONE_QUERY_LIMIT) break;
@@ -483,7 +489,7 @@ export async function pushEntryUpsertToFirestore(
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
+  if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
     return false;
   }
   const trimmed = entry.text.trim();
@@ -576,6 +582,7 @@ async function runLocalEntriesFirestoreBackfillUploadInner(
     return;
   }
   const candidates = entries.filter((e) => !tombstonePending.has(e.id));
+  if (shouldAbort()) return;
   if (candidates.length === 0) {
     markLocalFirestoreUploadDone(uid);
     return;
@@ -593,13 +600,15 @@ async function runLocalEntriesFirestoreBackfillUploadInner(
       if (shouldAbort()) {
         return;
       }
+      const theme = isThemesEnabled() ? await getEntryTheme(entry.id) : undefined;
+      if (shouldAbort()) return;
       const ok = await pushEntryUpsertToFirestore(
         {
           id: entry.id,
           text: entry.text,
           created_at: entry.created_at,
         },
-        isThemesEnabled() ? await getEntryTheme(entry.id) : undefined
+        theme
       );
       if (!ok) {
         failed += 1;
@@ -610,6 +619,7 @@ async function runLocalEntriesFirestoreBackfillUploadInner(
     }
   }
 
+  if (shouldAbort()) return;
   if (failed > 0) {
     console.warn(
       `[chinotto sync] local upload: ${failed}/${candidates.length} entry pushes failed; will retry after next sign-in`
@@ -654,7 +664,8 @@ export function startLocalEntriesFirestoreUploadOnAuth(): () => void {
         !aborted &&
         auth.currentUser != null &&
         auth.currentUser.uid === uidAtStart &&
-        !auth.currentUser.isAnonymous;
+        !auth.currentUser.isAnonymous &&
+        canSyncOnDesktopDevice(uidAtStart);
       if (!stillSignedIn()) {
         return;
       }
@@ -689,12 +700,13 @@ export async function flushSyncTombstoneOutbox(): Promise<void> {
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
+  if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
     return;
   }
   const db = getOrInitFirestore();
   const ids = await listDueSyncTombstoneOutbox(TOMBSTONE_UNDO_SECS);
   for (const entryId of ids) {
+    if (!canSyncOnDesktopDevice(user.uid)) return;
     const ref = doc(db, "users", user.uid, "entries", entryId);
     try {
       await setDoc(ref, { deletedAt: serverTimestamp() }, { merge: true });
@@ -751,10 +763,10 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
   let unsubUserThemes: (() => void) | undefined;
   let unsubUserThemeTombstones: (() => void) | undefined;
   let tombstonePollTimer: ReturnType<typeof setInterval> | undefined;
-  let ingestBackfillAbort = false;
+  let generation = 0;
 
   const detachFirestoreListeners = () => {
-    ingestBackfillAbort = true;
+    generation += 1;
     if (tombstonePollTimer != null) {
       clearInterval(tombstonePollTimer);
       tombstonePollTimer = undefined;
@@ -773,11 +785,12 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
 
   const unsubAuth = onAuthStateChanged(auth, (user) => {
     detachFirestoreListeners();
-    if (!user || user.isAnonymous) {
+    if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
       return;
     }
-    ingestBackfillAbort = false;
     const uidAtStart = user.uid;
+    const started = generation;
+    const stillSignedIn = () => generation === started && canSyncOnDesktopDevice(uidAtStart);
     let coll: ReturnType<typeof collection>;
     let userThemeColl: ReturnType<typeof collection>;
     try {
@@ -790,6 +803,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
     }
 
     const handleIngestSessionAccessLost = () => {
+      if (!stillSignedIn()) return;
       detachFirestoreListeners();
       void invalidateFirebaseSyncAfterRemoteSessionLost("ingest");
     };
@@ -797,15 +811,10 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
     void (async () => {
       await flushSyncTombstoneOutbox();
       await flushSyncUserThemeOutbox();
-      const stillSignedIn = () =>
-        !ingestBackfillAbort &&
-        auth.currentUser != null &&
-        auth.currentUser.uid === uidAtStart &&
-        !auth.currentUser.isAnonymous;
       if (!stillSignedIn()) {
         return;
       }
-      await pullTombstonesFromServer(coll, onIngested, {
+      await pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
         force: true,
         onSessionAccessLost: handleIngestSessionAccessLost,
       });
@@ -823,7 +832,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       }
 
       tombstonePollTimer = setInterval(() => {
-        void pullTombstonesFromServer(coll, onIngested, {
+        void pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
           force: true,
           onSessionAccessLost: handleIngestSessionAccessLost,
         });
@@ -836,15 +845,17 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
           // snapshot. Otherwise `pullTombstonesFromServer` can no-op (2s throttle) while `snap` is
           // still stale → we skip `lastTombstoneQueryDocIds` and re-insert a row Firestore already
           // tombstoned (mobile wrote `deletedAt`).
-          await pullTombstonesFromServer(coll, onIngested, {
+          await pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
             force: true,
             onSessionAccessLost: handleIngestSessionAccessLost,
           });
+          if (!stillSignedIn()) return;
           const { tombstonedIds, activeRows } = partitionFirestoreSnapshotDocs(
             snap.docs as QueryDocumentSnapshot<DocumentData>[]
           );
           let changed = false;
           const removedMain = await applyRemoteTombstonesById(tombstonedIds);
+          if (!stillSignedIn()) return;
           if (removedMain > 0) {
             changed = true;
           }
@@ -883,6 +894,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       unsubTombstones = onSnapshot(
         qTombstones,
         async (snap) => {
+          if (!stillSignedIn()) return;
           // Query already enforces `deletedAt != null`; do not rely on JS tombstone heuristics here.
           const ids = snap.docs.map((d) => d.id);
           lastTombstoneQueryDocIds = new Set(ids);
@@ -914,6 +926,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       unsubUserThemes = onSnapshot(
         userThemeIngestQuery(userThemeColl),
         async (snap) => {
+          if (!stillSignedIn()) return;
           await applyRemoteUserThemeSnapshot(
             snap.docs as QueryDocumentSnapshot<DocumentData>[],
             onIngested
@@ -930,7 +943,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       unsubUserThemeTombstones = onSnapshot(
         userThemeTombstoneQuery(userThemeColl),
         async (snap) => {
-          if (!isThemesEnabled()) {
+          if (!stillSignedIn() || !isThemesEnabled()) {
             return;
           }
           const ids = snap.docs.map((d) => d.id);
@@ -1079,11 +1092,6 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
     throw new Error("Apple sign-in completed, but the Firebase session was not saved");
   }
 
-  // Authentication is the boundary the sign-in surface is waiting for. Outbox replay and
-  // theme backfill are ordinary sync work: waiting for Firestore here left the UI saying
-  // “connecting this mac…” forever whenever one of those requests was slow or offline, even
-  // though Apple and Firebase had already accepted the session.
-  startPostSignInSync();
   return currentUser;
 }
 
@@ -1137,7 +1145,7 @@ export function subscribeSyncAuth(onChange: (user: User | null) => void): () => 
   }
   try {
     const auth = getAuth(getOrInitApp());
-    return onAuthStateChanged(auth, onChange);
+    return onIdTokenChanged(auth, onChange);
   } catch (e) {
     console.error("[chinotto sync] subscribeSyncAuth: Firebase init failed.", e);
     onChange(null);

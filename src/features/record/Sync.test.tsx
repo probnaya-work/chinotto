@@ -26,6 +26,15 @@ function props(overrides: Partial<SyncProps> = {}): SyncProps {
 }
 
 describe("Sync", () => {
+  it("explains a device removal and lets the user sign out", () => {
+    const onStopSyncing = vi.fn();
+    render(<Sync {...props({ state: "revoked", onStopSyncing })} />);
+
+    expect(screen.getByText("this device was removed.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /sign out on/ }));
+    expect(onStopSyncing).toHaveBeenCalledOnce();
+  });
+
   it("lets Continue with Apple work on the first click", () => {
     const onContinueWithApple = vi.fn();
     render(<Sync {...props({ onContinueWithApple })} />);
