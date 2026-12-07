@@ -1,5 +1,6 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
+  beforeAuthStateChanged,
   getAuth,
   linkWithCredential,
   onAuthStateChanged,
@@ -91,6 +92,20 @@ export type BridgedOAuthCredentialJson = {
 const INGEST_PAGE_SIZE = 500;
 /** One-shot upload of pre-sync local rows to Firestore (per Firebase uid). */
 const LOCAL_FIRESTORE_UPLOAD_UID_KEY = "chinotto_local_entries_firestore_upload_v1_uid";
+const RECORD_ACCOUNT_UID_KEY = "chinotto_sync_record_owner_v1";
+export const RECORD_PROFILE_MISMATCH =
+  "This device’s Record is linked to another cloud profile. Use its existing sign-in.";
+
+export function desktopRecordAccountUid(includeLegacyUpload = false): string | null {
+  return localStorage.getItem(RECORD_ACCOUNT_UID_KEY) ??
+    (includeLegacyUpload ? localStorage.getItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY) : null);
+}
+
+export function setDesktopRecordAccountUid(uid: string | null) {
+  if (uid === null) localStorage.removeItem(RECORD_ACCOUNT_UID_KEY);
+  else localStorage.setItem(RECORD_ACCOUNT_UID_KEY, uid);
+}
+
 const LOCAL_UPLOAD_BATCH_SIZE = 25;
 let localUploadInFlight: Promise<void> | null = null;
 /** Tombstones are queried separately so deletes on older entries (outside the recent ingest window) still apply locally. */
@@ -1024,25 +1039,37 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
   };
 
   const cur = auth.currentUser;
+  const pinnedUid = desktopRecordAccountUid();
+  let blocked = false;
+  const stop = pinnedUid ? beforeAuthStateChanged(auth, (next) => {
+    if (next && next.uid !== pinnedUid) {
+      blocked = true;
+      throw new Error(RECORD_PROFILE_MISMATCH);
+    }
+  }) : undefined;
   let signedInUser: User;
-  if (cur?.isAnonymous) {
-    try {
-      signedInUser = (await linkWithCredential(cur, credential)).user;
-    } catch (e) {
-      if (isAuthFailedPrecondition(e)) {
+  try {
+    if (cur?.isAnonymous && (!pinnedUid || pinnedUid === cur.uid)) {
+      try {
+        signedInUser = (await linkWithCredential(cur, credential)).user;
+      } catch (e) {
+        if (!isAuthFailedPrecondition(e)) throw e;
         await signOut(auth);
         await auth.authStateReady();
         signedInUser = await signInAfterClearingSession();
-      } else {
-        throw e;
       }
+    } else {
+      if (cur) {
+        await signOut(auth);
+        await auth.authStateReady();
+      }
+      signedInUser = await signInAfterClearingSession();
     }
-  } else if (cur) {
-    await signOut(auth);
-    await auth.authStateReady();
-    signedInUser = await signInAfterClearingSession();
-  } else {
-    signedInUser = await signInAfterClearingSession();
+  } catch (error) {
+    if (blocked) throw new Error(RECORD_PROFILE_MISMATCH);
+    throw error;
+  } finally {
+    stop?.();
   }
 
   // `signInWithCredential` normally updates `currentUser` before resolving. Treat any other
@@ -1227,4 +1254,8 @@ export async function deleteCloudAccount(): Promise<void> {
     // A user document that was never written is not an error.
   });
   await user.delete();
+  if (desktopRecordAccountUid() === user.uid) setDesktopRecordAccountUid(null);
+  if (localStorage.getItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY) === user.uid) {
+    localStorage.removeItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY);
+  }
 }

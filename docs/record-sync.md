@@ -2,6 +2,16 @@
 
 This additive protocol carries authored wording history and continuation links between current iPhone and Mac clients. Capture and Find stay local. Android sync, audio transfer, encounters, holds, judgements and Returns are outside this change.
 
+## Google sign-in and Windows preview
+
+The Windows x64 preview runs the current desktop Record with local SQLite, Find, Continue, corrections and archives. Build the NSIS installer with `npm run build:windows` on Windows. The Windows preview workflow also builds an unsigned installer with the optional Firebase configuration omitted. The installed app uses WebView2. The global capture shortcut is Ctrl+Shift+K while Chinotto is running.
+
+To enable Google sign-in in a test build, configure the same Firebase project as the mobile pilot, enable its Google provider and set `VITE_GOOGLE_DESKTOP_CLIENT_ID` to an OAuth client of type **Desktop app** from that Google Cloud project. Include the tester in the OAuth audience when the consent screen is in Testing. Set the Firebase web client variables from `.env.example`. The client ID is public and the app opens the system browser with PKCE and a one-time loopback callback. This flow is available in Windows and the direct macOS distribution. The Mac App Store build uses its existing native Apple sign-in.
+
+On an existing Apple profile, sign in with Apple and then use **Link Google** in Sync on the direct Mac build or iPhone. Use that Google account on Windows and Android to reach the original Firebase UID. Test the Apple account before and after linking, and verify that Google sign-in opens the same UID on each device. If a Google credential already belongs to a different Firebase UID, the app reports the collision and keeps the existing session.
+
+Before issuing a Windows pilot, install the x64 preview on a supported Windows host and check WebView2 setup, launch, offline capture, restart, Find, ZIP restore and the capture shortcut. With an isolated Firebase project, exercise sign-in cancellation, account linking, two-device sync, device removal and cloud account deletion. [Google OAuth for installed apps](https://developers.google.com/identity/protocols/oauth2/native-app) · [Firebase account linking](https://firebase.google.com/docs/auth/web/account-linking) · [Tauri Windows installer](https://v2.tauri.app/distribute/windows-installer/).
+
 ## Cloud shape
 
 The existing `users/{uid}/entries/{id}` document keeps its `text`, `createdAt`, `updatedAt` and optional `deletedAt`. A new `record` map contains:

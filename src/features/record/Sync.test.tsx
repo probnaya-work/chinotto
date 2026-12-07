@@ -59,6 +59,24 @@ describe("Sync", () => {
     expect(screen.getByText(/The network went away/)).toBeInTheDocument();
     expect(screen.queryByText(/sign-in expired/i)).not.toBeInTheDocument();
   });
+
+  it("offers Google sign-in in a build without Apple sign-in", () => {
+    const onContinueWithGoogle = vi.fn();
+    render(<Sync {...props({ onContinueWithApple: undefined, onContinueWithGoogle })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "continue with Google" }));
+    expect(onContinueWithGoogle).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "continue with apple" })).toBeNull();
+  });
+
+  it("retries linking, rather than opening a new Firebase session, after a link error", () => {
+    const onLinkGoogle = vi.fn();
+    render(<Sync {...props({ state: "error", onLinkGoogle })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "try linking Google again" }));
+    expect(onLinkGoogle).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "try apple sign-in again" })).toBeNull();
+  });
 });
 
 it('keeps an unsuccessful metadata send visible while capture remains local', () => {

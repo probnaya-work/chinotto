@@ -1,6 +1,7 @@
 mod db;
 mod record_commands;
 mod privacy;
+mod google_oauth;
 mod record_archive;
 mod embeddings;
 mod keywords;
@@ -2066,7 +2067,8 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        .manage(google_oauth::GoogleOAuthState::default());
     #[cfg(feature = "direct-distribution")]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -2202,6 +2204,8 @@ pub fn run() {
             record_commands::remove_fragment,
             native_apple_sign_in,
             cancel_native_apple_sign_in,
+            google_oauth::start_google_oauth,
+            google_oauth::cancel_google_oauth,
             oauth_dev_bridge::start_oauth_dev_bridge_listener,
             ingest_firestore_entries,
             enqueue_sync_tombstone,

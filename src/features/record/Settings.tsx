@@ -9,7 +9,7 @@
  * dialog would be the only object in the product that stops you doing anything else.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { metaStyle } from "../../design/tiers";
 import { Mark } from "./Mark";
@@ -62,17 +62,26 @@ export interface SettingsProps {
   updateVerb: string | null;
   onUpdate: () => void;
 
-  onDeleteAccount: () => Promise<void> | void;
+  googleAccount?: boolean;
+  onDeleteAccount: () => Promise<boolean | void> | boolean | void;
   onLeave: () => void;
 }
 
 export function Settings(props: SettingsProps) {
   const [privacyOpen, setPrivacyOpen] = useState(false);
-  const [del, setDel] = useState<"idle" | "armed" | "done">("idle");
+  const [del, setDel] = useState<"idle" | "armed" | "deleting" | "done">("idle");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Leaving and coming back must not leave the confirmation armed: a destructive step that
-  // survives navigation is a destructive step you can trigger by accident.
-  useEffect(() => () => setDel("idle"), []);
+  async function deleteAccount() {
+    setDel("deleting");
+    setDeleteError(null);
+    try {
+      setDel(await props.onDeleteAccount() === false ? "armed" : "done");
+    } catch (failure) {
+      setDeleteError(failure instanceof Error ? failure.message : "The cloud account could not be deleted.");
+      setDel("armed");
+    }
+  }
 
   const micLine =
     props.microphone === "denied"
@@ -363,16 +372,16 @@ export function Settings(props: SettingsProps) {
           </div>
         </Row>
 
-        {props.hasAccount ? (
+        {props.hasAccount || del === "done" ? (
           <Row label="account">
             <Stack>
-              <div>sign in with apple · your synced record and connected devices belong to this account.</div>
+              <div>your synced record and connected devices belong to this account.</div>
               {del === "idle" ? (
                 <div>
                   <Verb quiet onClick={() => setDel("armed")}>delete the cloud account ›</Verb>
                 </div>
               ) : null}
-              {del === "armed" ? (
+              {del === "armed" || del === "deleting" ? (
                 <div
                   style={{
                     fontSize: "var(--size-utility-2)",
@@ -388,24 +397,25 @@ export function Settings(props: SettingsProps) {
                 >
                   <span>
                     the copy of the record in the cloud goes, for good. the record on {DESKTOP_DEVICE}
-                    and on your phone stays exactly as it is — they just stop meeting. apple
-                    will ask you to sign in once more.
+                    and on your phone stays here. {props.googleAccount ? "Google will ask you to sign in once more." : null}
                   </span>
                   <span>
                     <Verb
                       quiet
-                      onClick={async () => {
-                        await props.onDeleteAccount();
-                        setDel("done");
-                      }}
+                      disabled={del === "deleting"}
+                      onClick={() => void deleteAccount()}
                     >
-                      delete for good
+                      {del === "deleting" ? "waiting for account deletion…" : "delete for good"}
                     </Verb>{" "}
                     ·{" "}
-                    <Verb onClick={() => setDel("idle")}>
+                    <Verb disabled={del === "deleting"} onClick={() => {
+                      setDeleteError(null);
+                      setDel("idle");
+                    }}>
                       keep it
                     </Verb>
                   </span>
+                  {deleteError ? <span role="alert">{deleteError}</span> : null}
                 </div>
               ) : null}
               {del === "done" ? (
