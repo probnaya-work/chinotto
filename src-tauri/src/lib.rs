@@ -56,7 +56,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use rand::seq::SliceRandom;
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use tauri::Emitter;
 use tauri::Manager;
 
@@ -1659,6 +1661,7 @@ struct VoiceAccessResult {
 /// after the sheet closed became a junk fragment. Asking here makes that first gesture a
 /// permission gesture only and leaves no file or fragment behind.
 #[tauri::command(async)]
+#[cfg(target_os = "macos")]
 async fn prepare_voice_access(app: tauri::AppHandle) -> Result<VoiceAccessResult, String> {
     let mut prompted = false;
     let microphone = match speech::microphone_permission_state() {
@@ -1704,6 +1707,12 @@ async fn prepare_voice_access(app: tauri::AppHandle) -> Result<VoiceAccessResult
     })
 }
 
+#[tauri::command(async)]
+#[cfg(not(target_os = "macos"))]
+async fn prepare_voice_access() -> Result<VoiceAccessResult, String> {
+    Err("Voice capture is available on macOS only.".into())
+}
+
 /// Where recordings live. Beside the record, because they are part of it.
 fn audio_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -1739,6 +1748,7 @@ pub struct OrphanedRecording {
 /// buffer is the last moment audio arrived. Checked against the two that were found: 31 s
 /// and 47 s of wall clock against 30.2 s and 47.3 s of audio.
 #[tauri::command(async)]
+#[cfg(target_os = "macos")]
 fn orphaned_recordings(
     app: tauri::AppHandle,
     db: tauri::State<Db>,
@@ -1761,14 +1771,10 @@ fn orphaned_recordings(
         // A file that cannot be opened is left alone rather than adopted with a guessed
         // length: a recording's duration is a fact about it, and inventing one would put
         // something into the Record that the Record cannot show.
-        #[cfg(target_os = "macos")]
         let duration_ms = match speech::duration_ms_of(&path) {
             Some(ms) => ms,
             None => continue,
         };
-        #[cfg(not(target_os = "macos"))]
-        let duration_ms = continue;
-
         let modified = entry
             .metadata()
             .and_then(|m| m.modified())
@@ -1783,6 +1789,12 @@ fn orphaned_recordings(
     // Oldest first, so adopting them lands them in the record in the order they happened.
     found.sort_by(|a, b| a.ended_at.cmp(&b.ended_at));
     Ok(found)
+}
+
+#[tauri::command(async)]
+#[cfg(not(target_os = "macos"))]
+fn orphaned_recordings() -> Result<Vec<OrphanedRecording>, String> {
+    Ok(Vec::new())
 }
 
 /// Hold to speak. Records to a file and transcribes it if it can.
@@ -1959,8 +1971,9 @@ fn set_app_icon(app: tauri::AppHandle, png_base64: String) -> Result<(), String>
         let window = app
             .get_webview_window("main")
             .ok_or("main window not found")?;
+        let icon = tauri::image::Image::from_bytes(&bytes).map_err(|e| e.to_string())?;
         window
-            .set_icon(tauri::Icon::Raw(bytes))
+            .set_icon(icon)
             .map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -2301,8 +2314,8 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = &event {
                 ensure_main_window_focus(app);
             }
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            drop(event);
+            #[cfg(any(target_os = "android", target_os = "ios", target_os = "windows"))]
+            let _ = (app, event);
         });
 }
 
