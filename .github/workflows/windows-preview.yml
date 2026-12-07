@@ -28,6 +28,31 @@ jobs:
       - run: cargo test --locked --no-default-features
         working-directory: src-tauri
       - run: npm run build:windows
+      - name: Install and open the preview
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $setups = @(Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe')
+          if ($setups.Count -ne 1) { throw "Expected one NSIS setup file" }
+          $installDir = Join-Path $env:RUNNER_TEMP 'ChinottoPreview'
+          $setup = Start-Process -FilePath $setups[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "NSIS setup exited with $($setup.ExitCode)" }
+          $app = Start-Process -FilePath (Join-Path $installDir 'Chinotto.exe') -PassThru
+          try {
+            $database = Join-Path $env:APPDATA 'app.chinotto/chinotto.db'
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Chinotto exited with $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $database)) { break }
+              if ((Get-Date) -ge $deadline) { throw "Chinotto did not open its window and local database" }
+            } while ($true)
+          } finally {
+            if (!$app.HasExited) {
+              if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000)) { $app.Kill() }
+            }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: chinotto-windows-x64-preview
