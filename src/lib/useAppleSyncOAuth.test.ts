@@ -5,6 +5,7 @@ import type { User } from "firebase/auth";
 const oauthMocks = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
   signIn: vi.fn(),
+  reauthenticate: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -31,6 +32,7 @@ vi.mock("@/lib/firebaseConfig", () => ({
 }));
 
 vi.mock("@/lib/desktopFirestoreSync", () => ({
+  reauthenticateAppleSyncUser: oauthMocks.reauthenticate,
   signInWithAppleCredential: oauthMocks.signIn,
   signOutFirebaseSync: vi.fn(async () => {}),
   subscribeSyncAuth: vi.fn(() => () => {}),
@@ -100,5 +102,25 @@ describe("useAppleSyncOAuth browser bridge", () => {
       expect(hook.result.current.user).toBe(firebaseUser);
     });
     expect(localStorage.getItem("chinotto_oauth_nonce")).toBeNull();
+  });
+
+  it("reauthenticates the supplied user without starting a new sign-in", async () => {
+    const user = { uid: "apple-user" } as User;
+    oauthMocks.reauthenticate.mockResolvedValue(user);
+    const hook = renderHook(() => useAppleSyncOAuth({ active: true }));
+    let confirmed!: Promise<boolean>;
+    await act(async () => {
+      confirmed = hook.result.current.reauthenticate(user);
+    });
+
+    const credential = { providerId: "apple.com", signInMethod: "apple.com", idToken: "token" };
+    await act(async () => {
+      oauthMocks.listeners.get("chinotto-sync-oauth-success")?.({
+        payload: { nonce: localStorage.getItem("chinotto_oauth_nonce"), credential },
+      });
+      await expect(confirmed).resolves.toBe(true);
+    });
+    expect(oauthMocks.reauthenticate).toHaveBeenCalledWith(user, credential);
+    expect(oauthMocks.signIn).not.toHaveBeenCalled();
   });
 });

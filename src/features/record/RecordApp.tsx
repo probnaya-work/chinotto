@@ -36,6 +36,8 @@ import { Launch, useLaunch } from "./Launch";
 import { DROP_UNDER_MS, useVoice } from "./useVoice";
 import { useNow } from "./useNow";
 import { useAppleSyncOAuth } from "@/lib/useAppleSyncOAuth";
+import { useDesktopGoogleAuth } from "@/lib/useDesktopGoogleAuth";
+import { hasGoogleSignIn } from "@/lib/desktopGoogleIdentity";
 import { D0_WINDOW_HOURS, metaStyle } from "../../design/tiers";
 import { suggestContinuation, type ContinuationOffer } from "./continuation";
 import { resolveAnchor, type ParsedAnchor } from "./anchors";
@@ -45,16 +47,19 @@ import {
   flushSyncTombstoneOutbox,
   startDesktopFirestoreIngest,
   startLocalEntriesFirestoreUploadOnAuth,
+  startPostSignInSync,
+  subscribeSyncAuth,
 } from "@/lib/desktopFirestoreSync";
 import { isFirebaseSyncConfigured } from "@/lib/firebaseConfig";
+import { DESKTOP_DEVICE, IS_WINDOWS } from "@/lib/desktopPlatform";
 import { flushDesktopRecordMetadata } from "@/lib/recordMetadataSync";
-import { deleteCloudAccount, isSignedInForSync } from "@/lib/desktopFirestoreSync";
+import { deleteCloudAccount } from "@/lib/desktopFirestoreSync";
 import {
   HEARTBEAT_MS,
-  isThisDeviceRevoked,
   registerThisDevice,
   removeDevice,
   subscribeDevices,
+  type DesktopDeviceAccess,
   type SyncDevice,
 } from "@/lib/syncDevices";
 import { parseTextWithUrls } from "@/lib/urlInText";
@@ -148,13 +153,15 @@ function settingsSyncLine(
   pending: number,
 ): string {
   if (state === "error") return "off · sign-in needs attention.";
-  if (state === "off") return "off · the record is only on this mac.";
-  if (state === "connecting") return "connecting this mac…";
+  if (state === "off") return "off · working locally.";
+  if (state === "connecting") return `connecting ${DESKTOP_DEVICE}…`;
+  if (state === "checking") return "paused · waiting to verify this device.";
+  if (state === "revoked") return "off · this device was removed.";
   if (offline) return `on · offline, ${pending} waiting.`;
   const others = devices?.filter((d) => !d.isThisDevice) ?? [];
-  if (others.length === 1) return `on · this mac and ${others[0].name}.`;
-  if (others.length > 1) return `on · this mac and ${others.length} other devices.`;
-  return "on · only this mac so far.";
+  if (others.length === 1) return `on · ${DESKTOP_DEVICE} and ${others[0].name}.`;
+  if (others.length > 1) return `on · ${DESKTOP_DEVICE} and ${others.length} other devices.`;
+  return `on · only ${DESKTOP_DEVICE} so far.`;
 }
 
 /** Where you are standing, and what was here when you left the edge. */
@@ -232,20 +239,23 @@ export function RecordApp() {
   const [failedToSync, setFailedToSync] = useState(0);
   /** Set by "already done on the phone?", which is the manual way past step one. */
   const [phoneReady, setPhoneReady] = useState(false);
-  /** This mac was removed from the record by another device. */
-  const [revoked, setRevoked] = useState(false);
+  const [syncUid, setSyncUid] = useState<string | null>(null);
+  const [deviceAccess, setDeviceAccess] = useState<{ uid: string; state: DesktopDeviceAccess } | null>(null);
 
-  // The existing Apple/Firebase path, reused rather than rebuilt: this phase adds device
-  // identity to sync, it does not redesign how signing in works.
-  const appleAuth = useAppleSyncOAuth({ active: surface === "sync" || surface === "settings" });
-  const signedIn = appleAuth.user != null || isSignedInForSync();
-  const syncState: SyncState = appleAuth.busy
+  const accountSurface = surface === "sync" || surface === "settings";
+  const appleAuth = useAppleSyncOAuth({ active: accountSurface });
+  const googleAuth = useDesktopGoogleAuth(accountSurface && !locked);
+  const { cancel: cancelGoogleAuth, clearError: clearGoogleAuthError } = googleAuth;
+  const signedIn = syncUid !== null;
+  const access = deviceAccess && deviceAccess.uid === syncUid ? deviceAccess.state : "checking";
+  const googleLinked = hasGoogleSignIn(appleAuth.user);
+  const syncState: SyncState = appleAuth.busy || googleAuth.busy
     ? "connecting"
-    : appleAuth.error
+    : appleAuth.error || googleAuth.error
       ? "error"
-      : revoked || !signedIn
+      : !signedIn
         ? "off"
-        : "on";
+        : access === "active" ? "on" : access;
 
   // ---- what the record is doing --------------------------------------------------------
   const [justSaved, setJustSaved] = useState<{
@@ -447,35 +457,24 @@ export function RecordApp() {
     void api.lastBackupAt().then(setBackupAt).catch(() => setBackupAt(null));
   }, []);
 
-  /**
-   * This mac says it is here, and keeps saying so.
-   *
-   * Without a device row the sync surface has nothing truthful to list and `remove` has
-   * nothing to revoke — so registering is not a nicety, it is what makes the surface able
-   * to tell the truth at all.
-   */
+  useEffect(() => subscribeSyncAuth((user) => {
+    setSyncUid(user && !user.isAnonymous ? user.uid : null);
+  }), []);
+
   useEffect(() => {
-    if (!signedIn) return;
-    let stopped = false;
-    const beat = () => {
-      void registerThisDevice().catch(() => {});
-      void isThisDeviceRevoked()
-        .then((r) => {
-          if (!stopped) setRevoked(r);
-        })
-        .catch(() => {});
-    };
+    setDevices(null);
+    if (!syncUid) return;
+    return subscribeDevices(setDevices, (state) => setDeviceAccess({ uid: syncUid, state }));
+  }, [syncUid]);
+
+  useEffect(() => {
+    if (!syncUid || access !== "active") return;
+    const beat = () => void registerThisDevice().catch(() => {});
     beat();
     const id = setInterval(beat, HEARTBEAT_MS);
-    const stopDevices = subscribeDevices((d) => {
-      if (!stopped) setDevices(d);
-    });
-    return () => {
-      stopped = true;
-      clearInterval(id);
-      stopDevices();
-    };
-  }, [signedIn]);
+    startPostSignInSync();
+    return () => clearInterval(id);
+  }, [syncUid, access]);
 
   /** What the bridge still owes the other devices, and what was worded twice. */
   const refreshSyncFacts = useCallback(async () => {
@@ -589,7 +588,11 @@ export function RecordApp() {
       if (editing) return setEditing(null);
       // A utility surface is deeper than focus: sync steps back to settings, settings to
       // the edge, and only then does the edge's own ladder start.
-      if (surface === "sync") return setSurface("settings");
+      if (surface === "sync") {
+        cancelGoogleAuth();
+        clearGoogleAuthError();
+        return setSurface("settings");
+      }
       if (surface) return setSurface(null);
       if (focusId) {
         setFocusContinuing(false);
@@ -617,6 +620,8 @@ export function RecordApp() {
     changeTextScale,
     voice.recording,
     voice.drop,
+    cancelGoogleAuth,
+    clearGoogleAuthError,
   ]);
 
   /**
@@ -624,6 +629,7 @@ export function RecordApp() {
    * this fires, so the recording is always visible while it is happening.
    */
   useEffect(() => {
+    if (IS_WINDOWS) return;
     const started = listen("chinotto-voice-hold-start", () => voice.start());
     const stopped = listen("chinotto-voice-hold-stop", () => voice.stop());
     return () => {
@@ -707,7 +713,7 @@ export function RecordApp() {
     if (!isFirebaseSyncConfigured()) return;
 
     let stopped = false;
-    const stopIngest = startDesktopFirestoreIngest(() => {
+    const stopIngest = access === "active" ? startDesktopFirestoreIngest(() => {
       // Something arrived from another device; make it part of the Record.
       void (async () => {
         try {
@@ -717,8 +723,8 @@ export function RecordApp() {
           console.warn("[bridge] projecting after ingest failed", e);
         }
       })();
-    });
-    const stopUpload = startLocalEntriesFirestoreUploadOnAuth();
+    }) : undefined;
+    const stopUpload = access === "active" ? startLocalEntriesFirestoreUploadOnAuth() : undefined;
     const sendMetadata = () => void flushDesktopRecordMetadata();
     const metadataTimer = setInterval(sendMetadata, 15_000);
     sendMetadata();
@@ -737,11 +743,11 @@ export function RecordApp() {
 
     return () => {
       stopped = true;
-      stopIngest();
-      stopUpload();
+      stopIngest?.();
+      stopUpload?.();
       clearInterval(metadataTimer);
     };
-  }, [reload, locked]);
+  }, [reload, locked, access, syncUid]);
 
   // ---- leaving a fragment ---------------------------------------------------------------
 
@@ -1015,7 +1021,7 @@ export function RecordApp() {
         }}
       >
         {locked ? <LockedRecord protection={protection} words={captureInput} onWords={setCaptureInput} capture={handleLeave}
-          voice={{ onStartSpeaking: () => void voice.start(), onReleaseSpeaking: voice.stop,
+          voice={{ onStartSpeaking: IS_WINDOWS ? undefined : () => void voice.start(), onReleaseSpeaking: voice.stop,
             speaking: voice.recording, speakingLocked: voice.locked, speakingSeconds: voice.seconds,
             onFinishSpeaking: voice.finish }} /> : surface === "sync" ? (
           <Sync
@@ -1029,19 +1035,25 @@ export function RecordApp() {
             phoneReady={phoneReady}
             qrUrl="https://getchinotto.app/sync"
             onAlreadyDone={() => setPhoneReady(true)}
-            onContinueWithApple={() => {
+            onContinueWithApple={IS_WINDOWS || signedIn ? undefined : () => {
               // Device registration belongs to the signed-in heartbeat above. Keeping it out
               // of the button's loading lifetime means a slow Firestore check-in can never
               // strand the Apple sign-in surface in its connecting state.
               void appleAuth.onContinueApple();
             }}
-            onCancelSignIn={appleAuth.onCancelApple}
+            onContinueWithGoogle={googleAuth.available && !signedIn
+              ? () => { void googleAuth.run("sign-in"); } : undefined}
+            onLinkGoogle={googleAuth.available && access === "active" && !googleLinked
+              ? () => { void googleAuth.run("link"); } : undefined}
+            googleLinked={googleAuth.available && signedIn && googleLinked}
+            onCancelSignIn={googleAuth.busy ? googleAuth.cancel : appleAuth.onCancelApple}
             onRemoveDevice={(id) => {
               void removeDevice(id).catch(() => {
                 setNotice("that device could not be removed · try again when online");
               });
             }}
             onStopSyncing={() => {
+              clearGoogleAuthError();
               void Promise.resolve(appleAuth.onSignOut())
                 .then(() => {
                   setDevices(null);
@@ -1060,17 +1072,22 @@ export function RecordApp() {
               setSurface(null);
               setFocusId(fragmentId);
             }}
-            errorMessage={appleAuth.error}
-            onLeave={() => setSurface("settings")}
+            errorMessage={googleAuth.error ?? appleAuth.error}
+            onLeave={() => {
+              cancelGoogleAuth();
+              clearGoogleAuthError();
+              setSurface("settings");
+            }}
           />
         ) : surface === "settings" ? (
           <Settings
             version={APP_VERSION}
-            protection={{ ...protection, onToggle: () => void authenticateRecord(protection.enabled ? 'disable' : 'enable') }}
+            protection={IS_WINDOWS ? undefined : { ...protection, onToggle: () => void authenticateRecord(protection.enabled ? 'disable' : 'enable') }}
             syncLine={settingsSyncLine(syncState, !online, devices, pendingToSync)}
             syncVerb={syncState === "off" ? "set up" : syncState === "error" ? "fix" : "manage"}
             onOpenSync={() => setSurface("sync")}
-            hasAccount={isSignedInForSync()}
+            hasAccount={signedIn}
+            googleAccount={googleLinked}
             microphone={microphone}
             onOpenSystemSettings={() => {
               void api.openMicrophoneSettings().catch(() => {});
@@ -1129,7 +1146,9 @@ export function RecordApp() {
               setAnalyticsOn(on);
             }}
             updateLine={
-              IS_MAC_APP_STORE
+              IS_WINDOWS
+                ? "install the next Windows build when it is available"
+                : IS_MAC_APP_STORE
                 ? "updates arrive through the Mac App Store"
                 : updater.phase === "available" && updater.version
                 ? `${updater.version} is out.`
@@ -1140,7 +1159,7 @@ export function RecordApp() {
                     : "up to date · checked at launch"
             }
             updateVerb={
-              IS_MAC_APP_STORE
+              IS_MAC_APP_STORE || IS_WINDOWS
                 ? null
                 : updater.phase === "available"
                 ? "download"
@@ -1152,9 +1171,11 @@ export function RecordApp() {
               if (updater.phase === "available") void updater.download();
               else if (updater.phase === "ready") void updater.installAndRestart();
             }}
-            onDeleteAccount={async () => {
-              await deleteCloudAccount();
-            }}
+            onDeleteAccount={() => deleteCloudAccount((user) =>
+              googleAuth.available && hasGoogleSignIn(user)
+                ? googleAuth.run("reauthenticate")
+                : appleAuth.reauthenticate(user)
+            )}
             onLeave={() => setSurface(null)}
           />
         ) : atEdge ? (
@@ -1201,7 +1222,7 @@ export function RecordApp() {
                   speaking={voice.recording}
                   speakingLocked={voice.locked}
                   speakingSeconds={voice.seconds}
-                  onStartSpeaking={voice.start}
+                  onStartSpeaking={IS_WINDOWS ? undefined : voice.start}
                   onReleaseSpeaking={voice.stop}
                   onFinishSpeaking={voice.finish}
                   notice={micNotice(voice.notice, () => {

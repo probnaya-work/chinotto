@@ -1,9 +1,12 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from "firebase/app";
 import {
+  beforeAuthStateChanged,
   getAuth,
   linkWithCredential,
   onAuthStateChanged,
+  onIdTokenChanged,
   OAuthProvider,
+  reauthenticateWithCredential,
   signInWithCredential,
   signOut,
   type User,
@@ -14,6 +17,7 @@ import {
   doc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   initializeFirestore,
   limit,
   memoryLocalCache,
@@ -62,6 +66,7 @@ import { backfillLocalThemesToRemote } from "./themeSyncBackfill";
 import { flushSyncUserThemeOutbox } from "./userThemeFlush";
 import { isThemesEnabled } from "./themeSettings";
 import { ingestDesktopRecordMetadata } from "./recordMetadataSync";
+import { canSyncOnDesktopDevice, pauseDesktopDeviceSync } from "./syncDevices";
 
 async function applyRecordMetadataRows(rows: SyncIngestRow[]): Promise<boolean> {
   let changed = false;
@@ -91,6 +96,20 @@ export type BridgedOAuthCredentialJson = {
 const INGEST_PAGE_SIZE = 500;
 /** One-shot upload of pre-sync local rows to Firestore (per Firebase uid). */
 const LOCAL_FIRESTORE_UPLOAD_UID_KEY = "chinotto_local_entries_firestore_upload_v1_uid";
+const RECORD_ACCOUNT_UID_KEY = "chinotto_sync_record_owner_v1";
+export const RECORD_PROFILE_MISMATCH =
+  "This device’s Record is linked to another cloud profile. Use its existing sign-in.";
+
+export function desktopRecordAccountUid(includeLegacyUpload = false): string | null {
+  return localStorage.getItem(RECORD_ACCOUNT_UID_KEY) ??
+    (includeLegacyUpload ? localStorage.getItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY) : null);
+}
+
+export function setDesktopRecordAccountUid(uid: string | null) {
+  if (uid === null) localStorage.removeItem(RECORD_ACCOUNT_UID_KEY);
+  else localStorage.setItem(RECORD_ACCOUNT_UID_KEY, uid);
+}
+
 const LOCAL_UPLOAD_BATCH_SIZE = 25;
 let localUploadInFlight: Promise<void> | null = null;
 /** Tombstones are queried separately so deletes on older entries (outside the recent ingest window) still apply locally. */
@@ -415,8 +434,10 @@ async function runFirestoreIngestBackfill(
 async function pullTombstonesFromServer(
   coll: CollectionReference<DocumentData>,
   onIngested: () => void,
+  stillSyncing: () => boolean,
   options: { force?: boolean; minIntervalMs?: number; onSessionAccessLost?: () => void } = {}
 ): Promise<void> {
+  if (!stillSyncing()) return;
   const force = options.force ?? false;
   const minMs = options.minIntervalMs ?? 2000;
   const now = Date.now();
@@ -432,10 +453,12 @@ async function pullTombstonesFromServer(
         ? query(coll, where("deletedAt", "!=", null), orderBy("deletedAt", "desc"), startAfter(cursor), limit(TOMBSTONE_QUERY_LIMIT))
         : tombstoneQuery(coll);
       const snap = await getDocs(page);
+      if (!stillSyncing()) return;
       if (snap.empty) break;
       const ids = snap.docs.map((d) => d.id);
       ids.forEach((id) => seen.add(id));
       const removed = await applyRemoteTombstonesById(ids);
+      if (!stillSyncing()) return;
       if (removed > 0) onIngested();
       cursor = snap.docs[snap.docs.length - 1] as QueryDocumentSnapshot<DocumentData>;
       if (snap.docs.length < TOMBSTONE_QUERY_LIMIT) break;
@@ -468,7 +491,7 @@ export async function pushEntryUpsertToFirestore(
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
+  if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
     return false;
   }
   const trimmed = entry.text.trim();
@@ -561,6 +584,7 @@ async function runLocalEntriesFirestoreBackfillUploadInner(
     return;
   }
   const candidates = entries.filter((e) => !tombstonePending.has(e.id));
+  if (shouldAbort()) return;
   if (candidates.length === 0) {
     markLocalFirestoreUploadDone(uid);
     return;
@@ -578,13 +602,15 @@ async function runLocalEntriesFirestoreBackfillUploadInner(
       if (shouldAbort()) {
         return;
       }
+      const theme = isThemesEnabled() ? await getEntryTheme(entry.id) : undefined;
+      if (shouldAbort()) return;
       const ok = await pushEntryUpsertToFirestore(
         {
           id: entry.id,
           text: entry.text,
           created_at: entry.created_at,
         },
-        isThemesEnabled() ? await getEntryTheme(entry.id) : undefined
+        theme
       );
       if (!ok) {
         failed += 1;
@@ -595,6 +621,7 @@ async function runLocalEntriesFirestoreBackfillUploadInner(
     }
   }
 
+  if (shouldAbort()) return;
   if (failed > 0) {
     console.warn(
       `[chinotto sync] local upload: ${failed}/${candidates.length} entry pushes failed; will retry after next sign-in`
@@ -639,7 +666,8 @@ export function startLocalEntriesFirestoreUploadOnAuth(): () => void {
         !aborted &&
         auth.currentUser != null &&
         auth.currentUser.uid === uidAtStart &&
-        !auth.currentUser.isAnonymous;
+        !auth.currentUser.isAnonymous &&
+        canSyncOnDesktopDevice(uidAtStart);
       if (!stillSignedIn()) {
         return;
       }
@@ -674,12 +702,13 @@ export async function flushSyncTombstoneOutbox(): Promise<void> {
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
+  if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
     return;
   }
   const db = getOrInitFirestore();
   const ids = await listDueSyncTombstoneOutbox(TOMBSTONE_UNDO_SECS);
   for (const entryId of ids) {
+    if (!canSyncOnDesktopDevice(user.uid)) return;
     const ref = doc(db, "users", user.uid, "entries", entryId);
     try {
       await setDoc(ref, { deletedAt: serverTimestamp() }, { merge: true });
@@ -736,10 +765,10 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
   let unsubUserThemes: (() => void) | undefined;
   let unsubUserThemeTombstones: (() => void) | undefined;
   let tombstonePollTimer: ReturnType<typeof setInterval> | undefined;
-  let ingestBackfillAbort = false;
+  let generation = 0;
 
   const detachFirestoreListeners = () => {
-    ingestBackfillAbort = true;
+    generation += 1;
     if (tombstonePollTimer != null) {
       clearInterval(tombstonePollTimer);
       tombstonePollTimer = undefined;
@@ -758,11 +787,12 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
 
   const unsubAuth = onAuthStateChanged(auth, (user) => {
     detachFirestoreListeners();
-    if (!user || user.isAnonymous) {
+    if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
       return;
     }
-    ingestBackfillAbort = false;
     const uidAtStart = user.uid;
+    const started = generation;
+    const stillSignedIn = () => generation === started && canSyncOnDesktopDevice(uidAtStart);
     let coll: ReturnType<typeof collection>;
     let userThemeColl: ReturnType<typeof collection>;
     try {
@@ -775,6 +805,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
     }
 
     const handleIngestSessionAccessLost = () => {
+      if (!stillSignedIn()) return;
       detachFirestoreListeners();
       void invalidateFirebaseSyncAfterRemoteSessionLost("ingest");
     };
@@ -782,15 +813,10 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
     void (async () => {
       await flushSyncTombstoneOutbox();
       await flushSyncUserThemeOutbox();
-      const stillSignedIn = () =>
-        !ingestBackfillAbort &&
-        auth.currentUser != null &&
-        auth.currentUser.uid === uidAtStart &&
-        !auth.currentUser.isAnonymous;
       if (!stillSignedIn()) {
         return;
       }
-      await pullTombstonesFromServer(coll, onIngested, {
+      await pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
         force: true,
         onSessionAccessLost: handleIngestSessionAccessLost,
       });
@@ -808,7 +834,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       }
 
       tombstonePollTimer = setInterval(() => {
-        void pullTombstonesFromServer(coll, onIngested, {
+        void pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
           force: true,
           onSessionAccessLost: handleIngestSessionAccessLost,
         });
@@ -821,15 +847,17 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
           // snapshot. Otherwise `pullTombstonesFromServer` can no-op (2s throttle) while `snap` is
           // still stale → we skip `lastTombstoneQueryDocIds` and re-insert a row Firestore already
           // tombstoned (mobile wrote `deletedAt`).
-          await pullTombstonesFromServer(coll, onIngested, {
+          await pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
             force: true,
             onSessionAccessLost: handleIngestSessionAccessLost,
           });
+          if (!stillSignedIn()) return;
           const { tombstonedIds, activeRows } = partitionFirestoreSnapshotDocs(
             snap.docs as QueryDocumentSnapshot<DocumentData>[]
           );
           let changed = false;
           const removedMain = await applyRemoteTombstonesById(tombstonedIds);
+          if (!stillSignedIn()) return;
           if (removedMain > 0) {
             changed = true;
           }
@@ -868,6 +896,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       unsubTombstones = onSnapshot(
         qTombstones,
         async (snap) => {
+          if (!stillSignedIn()) return;
           // Query already enforces `deletedAt != null`; do not rely on JS tombstone heuristics here.
           const ids = snap.docs.map((d) => d.id);
           lastTombstoneQueryDocIds = new Set(ids);
@@ -899,6 +928,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       unsubUserThemes = onSnapshot(
         userThemeIngestQuery(userThemeColl),
         async (snap) => {
+          if (!stillSignedIn()) return;
           await applyRemoteUserThemeSnapshot(
             snap.docs as QueryDocumentSnapshot<DocumentData>[],
             onIngested
@@ -915,7 +945,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       unsubUserThemeTombstones = onSnapshot(
         userThemeTombstoneQuery(userThemeColl),
         async (snap) => {
-          if (!isThemesEnabled()) {
+          if (!stillSignedIn() || !isThemesEnabled()) {
             return;
           }
           const ids = snap.docs.map((d) => d.id);
@@ -984,23 +1014,11 @@ export function startPostSignInSync(
   });
 }
 
-/**
- * Applies the Apple OAuth credential from the bridge webview in the **main** window.
- *
- * `signInWithCredential` can throw `auth/failed-precondition` if a non-anonymous user is already
- * signed in (Firebase expects sign-out or `linkWithCredential` for anonymous). We sign out first
- * when replacing an existing session so “Continue with Apple” always applies the fresh credential.
- */
-export async function signInWithAppleCredential(credentialJson: BridgedOAuthCredentialJson): Promise<User> {
-  if (!isFirebaseSyncConfigured()) {
-    throw new Error("Sync is not configured");
-  }
+function parseAppleCredential(credentialJson: BridgedOAuthCredentialJson) {
   const idToken = credentialJson.idToken?.trim();
   if (!idToken) {
     throw new Error("Apple sign-in did not provide an ID token");
   }
-  const auth = getAuth(getOrInitApp());
-  await auth.authStateReady();
   const credential = OAuthProvider.credentialFromJSON({
     ...credentialJson,
     idToken,
@@ -1009,6 +1027,23 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
   if (!credential) {
     throw new Error("Apple sign-in credential could not be built");
   }
+  return credential;
+}
+
+export async function reauthenticateAppleSyncUser(user: User, credentialJson: BridgedOAuthCredentialJson): Promise<User> {
+  const auth = getAuth(getOrInitApp());
+  if (auth.currentUser !== user) throw new Error("The current sign-in changed. Open account settings again.");
+  await reauthenticateWithCredential(user, parseAppleCredential(credentialJson));
+  if (auth.currentUser !== user) throw new Error("The current sign-in changed. Open account settings again.");
+  return user;
+}
+
+/** Applies the Apple credential from the browser bridge or the native macOS sign-in sheet. */
+export async function signInWithAppleCredential(credentialJson: BridgedOAuthCredentialJson): Promise<User> {
+  if (!isFirebaseSyncConfigured()) throw new Error("Sync is not configured");
+  const auth = getAuth(getOrInitApp());
+  await auth.authStateReady();
+  const credential = parseAppleCredential(credentialJson);
 
   const signInAfterClearingSession = async (): Promise<User> => {
     try {
@@ -1024,25 +1059,37 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
   };
 
   const cur = auth.currentUser;
+  const pinnedUid = desktopRecordAccountUid(true);
+  let blocked = false;
+  const stop = pinnedUid ? beforeAuthStateChanged(auth, (next) => {
+    if (next && next.uid !== pinnedUid) {
+      blocked = true;
+      throw new Error(RECORD_PROFILE_MISMATCH);
+    }
+  }) : undefined;
   let signedInUser: User;
-  if (cur?.isAnonymous) {
-    try {
-      signedInUser = (await linkWithCredential(cur, credential)).user;
-    } catch (e) {
-      if (isAuthFailedPrecondition(e)) {
+  try {
+    if (cur?.isAnonymous && (!pinnedUid || pinnedUid === cur.uid)) {
+      try {
+        signedInUser = (await linkWithCredential(cur, credential)).user;
+      } catch (e) {
+        if (!isAuthFailedPrecondition(e)) throw e;
         await signOut(auth);
         await auth.authStateReady();
         signedInUser = await signInAfterClearingSession();
-      } else {
-        throw e;
       }
+    } else {
+      if (cur) {
+        await signOut(auth);
+        await auth.authStateReady();
+      }
+      signedInUser = await signInAfterClearingSession();
     }
-  } else if (cur) {
-    await signOut(auth);
-    await auth.authStateReady();
-    signedInUser = await signInAfterClearingSession();
-  } else {
-    signedInUser = await signInAfterClearingSession();
+  } catch (error) {
+    if (blocked) throw new Error(RECORD_PROFILE_MISMATCH);
+    throw error;
+  } finally {
+    stop?.();
   }
 
   // `signInWithCredential` normally updates `currentUser` before resolving. Treat any other
@@ -1052,11 +1099,7 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
     throw new Error("Apple sign-in completed, but the Firebase session was not saved");
   }
 
-  // Authentication is the boundary the sign-in surface is waiting for. Outbox replay and
-  // theme backfill are ordinary sync work: waiting for Firestore here left the UI saying
-  // “connecting this mac…” forever whenever one of those requests was slow or offline, even
-  // though Apple and Firebase had already accepted the session.
-  startPostSignInSync();
+  setDesktopRecordAccountUid(currentUser.uid);
   return currentUser;
 }
 
@@ -1110,7 +1153,7 @@ export function subscribeSyncAuth(onChange: (user: User | null) => void): () => 
   }
   try {
     const auth = getAuth(getOrInitApp());
-    return onAuthStateChanged(auth, onChange);
+    return onIdTokenChanged(auth, onChange);
   } catch (e) {
     console.error("[chinotto sync] subscribeSyncAuth: Firebase init failed.", e);
     onChange(null);
@@ -1184,47 +1227,49 @@ export function subscribeDesktopSyncGateSession(
   }
 }
 
-/** Whether this mac is actually signed in, as opposed to merely configured for sync. */
-export function isSignedInForSync(): boolean {
-  if (!isFirebaseSyncConfigured()) return false;
-  try {
-    const user = getAuth(getOrInitApp()).currentUser;
-    return user != null && !user.isAnonymous;
-  } catch {
-    return false;
-  }
-}
+let accountDeletionInFlight = false;
 
-/**
- * Deletes the copy of the record in the cloud, and the account it belonged to.
- *
- * The record on this mac and on the phone is untouched — they just stop meeting. Apple
- * requires a recent sign-in before it will delete an account, and when it asks for one this
- * throws rather than reporting a deletion that did not happen: an account-deletion screen
- * that lies is worse than one that fails.
- */
-export async function deleteCloudAccount(): Promise<void> {
+/** Confirms the signed-in identity before removing cloud data. Local Record data stays intact. */
+export async function deleteCloudAccount(confirmIdentity: (user: User) => Promise<boolean>): Promise<boolean> {
   if (!isFirebaseSyncConfigured()) {
     throw new Error("sync is not set up on this mac");
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user) {
+  if (!user || user.isAnonymous) {
     throw new Error("this mac is not signed in");
   }
-  const db = getOrInitFirestore();
+  if (accountDeletionInFlight) return false;
+  accountDeletionInFlight = true;
+  let resumeSync: (() => void) | undefined;
+  const checkUser = () => {
+    if (auth.currentUser !== user) throw new Error("The current sign-in changed. Open account settings again.");
+  };
+  try {
+    if (!(await confirmIdentity(user))) return false;
+    checkUser();
+    resumeSync = pauseDesktopDeviceSync(user.uid);
+    const db = getOrInitFirestore();
 
-  // The subcollections first: deleting the auth user revokes the credential that authorises this.
-  const entries = await getDocs(collection(db, "users", user.uid, "entries"));
-  for (const d of entries.docs) {
-    await deleteDoc(d.ref);
+    for (const name of ["entries", "user_themes", "devices"]) {
+      checkUser();
+      const snapshot = await getDocsFromServer(collection(db, "users", user.uid, name));
+      for (const item of snapshot.docs) {
+        checkUser();
+        await deleteDoc(item.ref);
+      }
+    }
+    checkUser();
+    await deleteDoc(doc(db, "users", user.uid));
+    checkUser();
+    await user.delete();
+    if (desktopRecordAccountUid() === user.uid) setDesktopRecordAccountUid(null);
+    if (localStorage.getItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY) === user.uid) {
+      localStorage.removeItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY);
+    }
+    return true;
+  } finally {
+    resumeSync?.();
+    accountDeletionInFlight = false;
   }
-  const userThemes = await getDocs(collection(db, "users", user.uid, "user_themes"));
-  for (const d of userThemes.docs) {
-    await deleteDoc(d.ref);
-  }
-  await deleteDoc(doc(db, "users", user.uid)).catch(() => {
-    // A user document that was never written is not an error.
-  });
-  await user.delete();
 }

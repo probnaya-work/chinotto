@@ -8,6 +8,7 @@
 
 import { metaStyle } from "../../design/tiers";
 import { Verb } from "./Verb";
+import { DESKTOP_MODIFIER } from "../../lib/desktopPlatform";
 
 export interface QuietLineProps {
   undo: {
@@ -66,7 +67,7 @@ export function QuietLine({
           >
             bring back
           </Verb>{" "}
-          · ⌘z · {undo.secondsLeft}s
+          · {DESKTOP_MODIFIER}z · {undo.secondsLeft}s
         </span>
       ) : null}
 
@@ -96,7 +97,7 @@ export function QuietLine({
           </span>
         ) : null}
         <Verb quiet onClick={onSettings} style={{ cursor: "pointer" }}>
-          settings ⌘,
+          settings {DESKTOP_MODIFIER},
         </Verb>
       </span>
     </div>

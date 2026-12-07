@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getAuth } from 'firebase/auth';
 import { getOrInitApp, getOrInitFirestore, isFirestoreSessionAccessLostError } from './desktopFirestoreSync';
-import { isThisDeviceKnownRevoked, isThisDeviceRevoked } from './syncDevices';
+import { canSyncOnDesktopDevice } from './syncDevices';
 import { isFirebaseSyncConfigured } from './firebaseConfig';
 import { deleteLocalEntriesForSync } from '../features/entries/entryApi';
 import { prepareRecordSync, readRecordWire, type SyncSnapshot } from './recordSyncProtocol';
@@ -27,11 +27,10 @@ export async function prepareStoredDesktopRecord(id: string, incoming?: { wire: 
 export async function flushDesktopRecordMetadata(): Promise<void> {
   if (flushing || !available()) return;
   const user = getAuth(getOrInitApp()).currentUser;
-  if (!user || user.isAnonymous) return;
-  const current = () => getAuth(getOrInitApp()).currentUser?.uid === user.uid && !isThisDeviceKnownRevoked();
+  if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) return;
+  const current = () => canSyncOnDesktopDevice(user.uid);
   flushing = true;
   try {
-    if (await isThisDeviceRevoked() || !current()) return;
     await invoke('activate_record_sync_user', { uid: user.uid });
     const ids = await invoke<string[]>('pending_record_sync_ids', { limit: 25 });
     for (const id of ids) {
@@ -48,6 +47,7 @@ export async function flushDesktopRecordMetadata(): Promise<void> {
           await invoke('acknowledge_record_sync', { id, generation: prepared.snapshot.generation });
         }
       } catch (error) {
+        if (!current()) return;
         await invoke('record_sync_error', {
           id, message: error instanceof Error ? error.message : 'Record sync failed',
         });
@@ -61,8 +61,11 @@ export async function flushDesktopRecordMetadata(): Promise<void> {
 export async function ingestDesktopRecordMetadata(
   id: string, text: string, createdAt: string, value: unknown,
 ): Promise<boolean> {
-  if (!('__TAURI_INTERNALS__' in window) || isThisDeviceKnownRevoked()) return false;
+  if (!available()) return false;
+  const uid = getAuth(getOrInitApp()).currentUser?.uid;
+  if (!uid || !canSyncOnDesktopDevice(uid)) return false;
   await readRecordWire(id, value, digest);
+  if (!canSyncOnDesktopDevice(uid)) return false;
   const allowed = await invoke<boolean>('ensure_record_sync_fragment', {
     id, body: text, capturedAt: createdAt,
   });
