@@ -24,6 +24,7 @@ import {
   Timestamp,
 } from "firebase/firestore";
 import { isFirebaseSyncConfigured } from "./firebaseConfig";
+import { IS_WINDOWS } from "./desktopPlatform";
 import { getOrInitApp, getOrInitFirestore } from "./desktopFirestoreSync";
 import { thisDevice } from "./recordApi";
 
@@ -78,7 +79,7 @@ export async function registerThisDevice(): Promise<void> {
   const db = getOrInitFirestore();
   await setDoc(
     doc(db, "users", user, "devices", id),
-    { name, platform: "mac", lastSeenAt: serverTimestamp() },
+    { name, platform: IS_WINDOWS ? "windows" : "mac", lastSeenAt: serverTimestamp() },
     { merge: true },
   );
 }

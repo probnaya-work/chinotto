@@ -19,6 +19,7 @@ import {
   type Appearance,
 } from "../../lib/appearance";
 import { Verb } from "./Verb";
+import { DESKTOP_DEVICE, DESKTOP_MODIFIER, IS_WINDOWS } from "../../lib/desktopPlatform";
 
 export type MicrophoneState = "granted" | "ask" | "denied";
 
@@ -86,7 +87,7 @@ export function Settings(props: SettingsProps) {
         <Verb quiet onClick={props.onLeave} style={{ cursor: "pointer" }}>
           ‹ back to the edge · esc
         </Verb>
-        <span>settings · this mac</span>
+        <span>settings · {DESKTOP_DEVICE}</span>
       </div>
 
       <div
@@ -115,17 +116,17 @@ export function Settings(props: SettingsProps) {
 
         <Row label="from anywhere">
           <Stack>
-            <div>
+            {!IS_WINDOWS ? <div>
               menu bar · click the chinotto mark for a small field over whatever you’re doing.{" "}
               <Verb onClick={props.onTryMenuBar}>try it</Verb>
-            </div>
+            </div> : null}
             <div>
-              capture · <Key>⌘⇧K</Key> opens the main window, ready to type.
+              capture · <Key>{IS_WINDOWS ? "Ctrl+Shift+K" : "⌘⇧K"}</Key> opens the main window, ready to type.
             </div>
-            <div>
+            {!IS_WINDOWS ? <><div>
               voice · hold <Key>space</Key> at the edge, or <Key>⌥space</Key> anywhere on the
               mac. tap locks; <Key>esc</Key> drops.
-            </div>
+            </div></> : null}
             <div style={{ color: "var(--ink-far)" }}>
               microphone · {micLine}{" "}
               {props.microphone === "denied" ? (
@@ -186,16 +187,16 @@ export function Settings(props: SettingsProps) {
         <Row label="text">
           <div style={{ display: "flex", gap: "22px", alignItems: "baseline" }}>
             <Verb onClick={() => props.onTextScale(props.textScale - ZOOM_STEP)}>
-              smaller ⌘−
+              smaller {DESKTOP_MODIFIER}−
             </Verb>
             <Verb onClick={() => props.onTextScale(props.textScale + ZOOM_STEP)}>
-              larger ⌘+
+              larger {DESKTOP_MODIFIER}+
             </Verb>
             <span style={{ color: "var(--meta)" }}>{textScaleLabel(props.textScale)}</span>
           </div>
         </Row>
 
-        <Row label="dock icon">
+        {!IS_WINDOWS ? <Row label="dock icon">
           <Stack gap="12px">
             <div style={{ display: "flex", gap: "20px", alignItems: "flex-end" }}>
               {(["dark", "light"] as const).map((id) => (
@@ -294,12 +295,12 @@ export function Settings(props: SettingsProps) {
               system.
             </Secondary>
           </Stack>
-        </Row>
+        </Row> : null}
 
         <Row label="the record">
           <Stack>
             <div>
-              your record lives on this mac.{" "}
+              your record lives on {DESKTOP_DEVICE}.{" "}
               <Verb onClick={props.onExport}>
                 export it ›
               </Verb>{" "}
@@ -321,7 +322,7 @@ export function Settings(props: SettingsProps) {
           <Stack>
             <div>
               local by default. optional sync stores words, dates, lines and wording history
-              in the cloud for your signed-in devices. original recordings stay on this mac.
+              in the cloud for your signed-in devices. original recordings stay on the device that captured them.
             </div>
             <div>
               anonymous usage · <Key>{props.analyticsOn ? "on" : "off"}</Key> ·{" "}
@@ -386,7 +387,7 @@ export function Settings(props: SettingsProps) {
                   }}
                 >
                   <span>
-                    the copy of the record in the cloud goes, for good. the record on this mac
+                    the copy of the record in the cloud goes, for good. the record on {DESKTOP_DEVICE}
                     and on your phone stays exactly as it is — they just stop meeting. apple
                     will ask you to sign in once more.
                   </span>
@@ -509,16 +510,18 @@ const KEYS: [string, ReactNode][] = [
   ["⏎", "leave it"],
   ["⇧⏎", "new line"],
   ["esc", "drop it · step back"],
-  ["space, held", "speak"],
-  ["space, tapped", "speak hands-free · tap again to leave it"],
+  ...(!IS_WINDOWS ? [
+    ["space, held", "speak"],
+    ["space, tapped", "speak hands-free · tap again to leave it"],
+  ] as [string, ReactNode][] : []),
   ["/", "find"],
   ["a date", "stand there — “march 2024”, “2019”, “today”"],
   ["↓", "into the record · c continue · h hold"],
-  ["⌘Z", "bring back what you removed"],
-  ["⌘⇧K", "capture from anywhere"],
-  ["⌥space", "speak from anywhere"],
-  ["⌘+ ⌘−", "text size"],
-  ["⌘,", "settings"],
+  [`${DESKTOP_MODIFIER}Z`, "bring back what you removed"],
+  [IS_WINDOWS ? "Ctrl+Shift+K" : "⌘⇧K", "capture from anywhere"],
+  ...(!IS_WINDOWS ? [["⌥space", "speak from anywhere"]] as [string, ReactNode][] : []),
+  [`${DESKTOP_MODIFIER}+ ${DESKTOP_MODIFIER}−`, "text size"],
+  [`${DESKTOP_MODIFIER},`, "settings"],
 ];
 
 function Row({ label, children }: { label: string; children: ReactNode }) {

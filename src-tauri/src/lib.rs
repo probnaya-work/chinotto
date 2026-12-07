@@ -2011,7 +2011,11 @@ pub fn run() {
     use tauri::Manager;
     use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
 
-    let voice_hold_id = Shortcut::from_str(VOICE_HOLD).ok().map(|s| s.id());
+    let voice_hold_id = if cfg!(target_os = "windows") {
+        None
+    } else {
+        Shortcut::from_str(VOICE_HOLD).ok().map(|s| s.id())
+    };
     let capture_shortcut_id = Shortcut::from_str(CAPTURE_SHORTCUT).ok().map(|s| s.id());
 
     let voice_handler =
@@ -2049,12 +2053,14 @@ pub fn run() {
             }
         };
 
-    let shortcuts: Vec<&str> = vec![CAPTURE_SHORTCUT, VOICE_HOLD];
-    let plugin_builder = tauri_plugin_global_shortcut::Builder::new()
-        .with_shortcuts(shortcuts)
-        .expect("shortcuts")
-        .with_handler(voice_handler)
-        .build();
+    let plugin_builder = tauri_plugin_global_shortcut::Builder::new().with_handler(voice_handler);
+    let plugin_builder = if cfg!(target_os = "windows") {
+        plugin_builder
+    } else {
+        plugin_builder
+            .with_shortcuts([CAPTURE_SHORTCUT, VOICE_HOLD])
+            .expect("shortcuts")
+    };
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
@@ -2065,7 +2071,7 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
-    let builder = builder.plugin(plugin_builder);
+    let builder = builder.plugin(plugin_builder.build());
     #[cfg(all(target_os = "macos", feature = "mas"))]
     let builder = builder
         .menu(window_lifecycle::mas_menu)
@@ -2111,8 +2117,15 @@ pub fn run() {
                 app.manage(SpeechCommandTx(Arc::new(cmd_tx)));
                 std::thread::spawn(move || speech::run_speech_loop(cmd_rx));
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))]
             tray_capture::setup(app)?;
+            #[cfg(target_os = "windows")]
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                if let Err(error) = app.global_shortcut().register(CAPTURE_SHORTCUT) {
+                    log::warn!("Could not register the capture shortcut: {error}");
+                }
+            }
             // After in-app update (`install` + `relaunch`), macOS can restore the main window
             // minimized or behind other apps; force a visible, focused main window on startup.
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2268,7 +2281,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))]
             match &event {
                 tauri::RunEvent::WindowEvent { label, event: win_evt, .. }
                     if label == "main" =>

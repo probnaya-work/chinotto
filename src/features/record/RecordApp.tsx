@@ -47,6 +47,7 @@ import {
   startLocalEntriesFirestoreUploadOnAuth,
 } from "@/lib/desktopFirestoreSync";
 import { isFirebaseSyncConfigured } from "@/lib/firebaseConfig";
+import { IS_WINDOWS } from "@/lib/desktopPlatform";
 import { flushDesktopRecordMetadata } from "@/lib/recordMetadataSync";
 import { deleteCloudAccount, isSignedInForSync } from "@/lib/desktopFirestoreSync";
 import {
@@ -624,6 +625,7 @@ export function RecordApp() {
    * this fires, so the recording is always visible while it is happening.
    */
   useEffect(() => {
+    if (IS_WINDOWS) return;
     const started = listen("chinotto-voice-hold-start", () => voice.start());
     const stopped = listen("chinotto-voice-hold-stop", () => voice.stop());
     return () => {
@@ -1015,7 +1017,7 @@ export function RecordApp() {
         }}
       >
         {locked ? <LockedRecord protection={protection} words={captureInput} onWords={setCaptureInput} capture={handleLeave}
-          voice={{ onStartSpeaking: () => void voice.start(), onReleaseSpeaking: voice.stop,
+          voice={{ onStartSpeaking: IS_WINDOWS ? undefined : () => void voice.start(), onReleaseSpeaking: voice.stop,
             speaking: voice.recording, speakingLocked: voice.locked, speakingSeconds: voice.seconds,
             onFinishSpeaking: voice.finish }} /> : surface === "sync" ? (
           <Sync
@@ -1066,7 +1068,7 @@ export function RecordApp() {
         ) : surface === "settings" ? (
           <Settings
             version={APP_VERSION}
-            protection={{ ...protection, onToggle: () => void authenticateRecord(protection.enabled ? 'disable' : 'enable') }}
+            protection={IS_WINDOWS ? undefined : { ...protection, onToggle: () => void authenticateRecord(protection.enabled ? 'disable' : 'enable') }}
             syncLine={settingsSyncLine(syncState, !online, devices, pendingToSync)}
             syncVerb={syncState === "off" ? "set up" : syncState === "error" ? "fix" : "manage"}
             onOpenSync={() => setSurface("sync")}
@@ -1129,7 +1131,9 @@ export function RecordApp() {
               setAnalyticsOn(on);
             }}
             updateLine={
-              IS_MAC_APP_STORE
+              IS_WINDOWS
+                ? "install the next Windows build when it is available"
+                : IS_MAC_APP_STORE
                 ? "updates arrive through the Mac App Store"
                 : updater.phase === "available" && updater.version
                 ? `${updater.version} is out.`
@@ -1140,7 +1144,7 @@ export function RecordApp() {
                     : "up to date · checked at launch"
             }
             updateVerb={
-              IS_MAC_APP_STORE
+              IS_MAC_APP_STORE || IS_WINDOWS
                 ? null
                 : updater.phase === "available"
                 ? "download"
@@ -1201,7 +1205,7 @@ export function RecordApp() {
                   speaking={voice.recording}
                   speakingLocked={voice.locked}
                   speakingSeconds={voice.seconds}
-                  onStartSpeaking={voice.start}
+                  onStartSpeaking={IS_WINDOWS ? undefined : voice.start}
                   onReleaseSpeaking={voice.stop}
                   onFinishSpeaking={voice.finish}
                   notice={micNotice(voice.notice, () => {

@@ -400,7 +400,14 @@ fn mac_name() -> String {
             return name;
         }
     }
-    "this mac".to_string()
+    #[cfg(target_os = "windows")]
+    if let Some(name) = std::env::var_os("COMPUTERNAME") {
+        let name = name.to_string_lossy();
+        if !name.trim().is_empty() {
+            return name.trim().to_owned();
+        }
+    }
+    if cfg!(target_os = "windows") { "this PC" } else { "this mac" }.to_owned()
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
