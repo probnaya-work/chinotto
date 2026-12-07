@@ -397,7 +397,9 @@ export function Settings(props: SettingsProps) {
                 >
                   <span>
                     the copy of the record in the cloud goes, for good. the record on {DESKTOP_DEVICE}
-                    and on your phone stays here. {props.googleAccount ? "Google will ask you to sign in once more." : null}
+                    and on your phone stays here. {props.googleAccount
+                      ? "Google will ask you to sign in once more."
+                      : "Apple will ask you to sign in once more."}
                   </span>
                   <span>
                     <Verb

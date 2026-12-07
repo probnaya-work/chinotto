@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getOauthBridgeWebviewUrl, isFirebaseSyncConfigured } from "@/lib/firebaseConfig";
 import {
+  reauthenticateAppleSyncUser,
   signInWithAppleCredential,
   signOutFirebaseSync,
   subscribeSyncAuth,
@@ -88,6 +89,12 @@ const CREDENTIAL_TIMEOUT_MS = 30 * 1000;
 type OauthSuccessPayload = { nonce: string; credential: BridgedOAuthCredentialJson };
 type OauthErrorPayload = { nonce: string; message: string };
 type NativeAppleSignInResult = { idToken: string; rawNonce: string };
+type AppleCredentialApplier = (credential: BridgedOAuthCredentialJson) => Promise<User>;
+type Reauthentication = {
+  apply: AppleCredentialApplier;
+  resolve: (confirmed: boolean) => void;
+  reject: (error: Error) => void;
+};
 
 export function isNativeAppleSignInCancellation(e: unknown): boolean {
   const raw = extractAppleSyncStartErrorText(e);
@@ -96,6 +103,7 @@ export function isNativeAppleSignInCancellation(e: unknown): boolean {
 
 async function applyAppleCredentialWithDeadline(
   credential: BridgedOAuthCredentialJson,
+  apply: AppleCredentialApplier,
 ): Promise<User> {
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const deadline = new Promise<never>((_, reject) => {
@@ -107,7 +115,7 @@ async function applyAppleCredentialWithDeadline(
     }, CREDENTIAL_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([signInWithAppleCredential(credential), deadline]);
+    return await Promise.race([apply(credential), deadline]);
   } finally {
     if (timeout != null) clearTimeout(timeout);
   }
@@ -130,6 +138,7 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inflightCleanupRef = useRef<(() => void) | null>(null);
+  const reauthenticationRef = useRef<Reauthentication | null>(null);
   const attemptRef = useRef(0);
 
   useEffect(() => {
@@ -143,14 +152,31 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
     return () => {
       inflightCleanupRef.current?.();
       inflightCleanupRef.current = null;
+      reauthenticationRef.current?.resolve(false);
+      reauthenticationRef.current = null;
+      ++attemptRef.current;
     };
   }, []);
 
-  const onContinueApple = useCallback(async () => {
+  const startApple = useCallback(async (reauthentication?: Reauthentication) => {
     const attempt = ++attemptRef.current;
+    reauthenticationRef.current?.resolve(false);
+    reauthenticationRef.current = reauthentication ?? null;
+    const apply = reauthentication?.apply ?? signInWithAppleCredential;
+    const finish = (confirmed: boolean, message?: string) => {
+      if (attempt !== attemptRef.current) return;
+      reauthenticationRef.current = null;
+      setBusy(false);
+      if (reauthentication) {
+        if (message) reauthentication.reject(new Error(message));
+        else reauthentication.resolve(confirmed);
+      } else if (message) {
+        setError(message);
+      }
+    };
     setError(null);
     if (!isTauriShell()) {
-      setError("Use the Chinotto desktop app to continue.");
+      finish(false, "Use the Chinotto desktop app to continue.");
       return;
     }
 
@@ -167,16 +193,15 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
           signInMethod: "apple.com",
           idToken: native.idToken,
           nonce: native.rawNonce,
-        });
+        }, apply);
         if (attempt !== attemptRef.current) return;
         setUser(signedInUser);
         track({ event: "sync_oauth_completed" });
+        finish(true);
       } catch (e) {
         if (attempt !== attemptRef.current) return;
         track({ event: "sync_oauth_failed", reason: "credential" });
-        setError(isNativeAppleSignInCancellation(e) ? null : userMessageFromCredentialApplyError(e));
-      } finally {
-        if (attempt === attemptRef.current) setBusy(false);
+        finish(false, isNativeAppleSignInCancellation(e) ? undefined : userMessageFromCredentialApplyError(e));
       }
       return;
     }
@@ -216,7 +241,7 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
       }
       cleanup();
       try {
-        const signedInUser = await applyAppleCredentialWithDeadline(event.payload.credential);
+        const signedInUser = await applyAppleCredentialWithDeadline(event.payload.credential, apply);
         if (attempt !== attemptRef.current) return;
         setUser(signedInUser);
         try {
@@ -225,14 +250,17 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
           /* ignore */
         }
         track({ event: "sync_oauth_completed" });
+        finish(true);
       } catch (e) {
         if (attempt !== attemptRef.current) return;
         track({ event: "sync_oauth_failed", reason: "credential" });
-        setError(userMessageFromCredentialApplyError(e));
-      } finally {
-        if (attempt === attemptRef.current) setBusy(false);
+        finish(false, userMessageFromCredentialApplyError(e));
       }
     });
+    if (attempt !== attemptRef.current) {
+      unSuccess();
+      return;
+    }
     unlisteners.push(unSuccess);
 
     const unErr = await listen<OauthErrorPayload>("chinotto-sync-oauth-error", (event) => {
@@ -241,9 +269,12 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
       }
       cleanup();
       track({ event: "sync_oauth_failed", reason: "oauth_bridge" });
-      setError(event.payload.message);
-      setBusy(false);
+      finish(false, event.payload.message);
     });
+    if (attempt !== attemptRef.current) {
+      unErr();
+      return;
+    }
     unlisteners.push(unErr);
 
     timeoutId = setTimeout(() => {
@@ -253,12 +284,11 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
       } catch {
         /* ignore */
       }
-      setBusy(false);
       logOAuthDiagnostic("timeout", "main_window_listen_timeout", {
         message: `no success/error event within ${OAUTH_TIMEOUT_MS}ms`,
       });
       track({ event: "sync_oauth_failed", reason: "timeout" });
-      setError(userMessageOAuthTimeoutMainWindow(true));
+      finish(false, userMessageOAuthTimeoutMainWindow(true));
     }, OAUTH_TIMEOUT_MS);
 
     try {
@@ -266,6 +296,7 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
       const bridgePort = await invoke<number>("start_oauth_dev_bridge_listener", {
         args: { secret: bridgeSecret },
       });
+      if (attempt !== attemptRef.current) return;
       const oauthUrl = import.meta.env.DEV
         ? new URL(window.location.href)
         : new URL(getOauthBridgeWebviewUrl(nonce));
@@ -289,13 +320,14 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
       track({ event: "sync_oauth_failed", reason: "start" });
       logOAuthUnknownError("onContinueApple", e);
       console.warn("[Chinotto sync oauth] start failed", e);
-      setError(messageFromAppleSyncStartFailure(e));
-      setBusy(false);
+      finish(false, messageFromAppleSyncStartFailure(e));
     }
   }, []);
 
   const onCancelApple = useCallback(() => {
     ++attemptRef.current;
+    reauthenticationRef.current?.resolve(false);
+    reauthenticationRef.current = null;
     inflightCleanupRef.current?.();
     inflightCleanupRef.current = null;
     setError(null);
@@ -312,6 +344,19 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
       });
     }
   }, []);
+
+  const onContinueApple = useCallback(() => startApple(), [startApple]);
+  const reauthenticate = useCallback((user: User) => new Promise<boolean>((resolve, reject) => {
+    void startApple({
+      apply: (credential) => reauthenticateAppleSyncUser(user, credential),
+      resolve,
+      reject,
+    }).catch(reject);
+  }), [startApple]);
+
+  useEffect(() => {
+    if (!active && reauthenticationRef.current) onCancelApple();
+  }, [active, onCancelApple]);
 
   const onSignOut = useCallback(async () => {
     setError(null);
@@ -346,6 +391,7 @@ export function useAppleSyncOAuth({ active }: UseAppleSyncOAuthOptions) {
     error,
     setError,
     onContinueApple,
+    reauthenticate,
     onCancelApple,
     onSignOut,
   };

@@ -43,7 +43,7 @@ vi.mock("firebase/firestore", async (importOriginal) => {
     memoryLocalCache: vi.fn(() => ({})),
     collection: (_db: unknown, ...segments: string[]) => ({ __path: segments.join("/") }),
     doc: (_db: unknown, ...segments: string[]) => ({ __path: segments.join("/") }),
-    getDocs: vi.fn(async (coll: { __path: string }) => {
+    getDocsFromServer: vi.fn(async (coll: { __path: string }) => {
       deleteCallLog.calls.push(`getDocs:${coll.__path}`);
       const docs = deleteCallLog.collections[coll.__path] ?? [];
       return { docs: docs.map((d) => ({ ref: d })) };
@@ -141,6 +141,8 @@ describe("post-sign-in sync", () => {
 });
 
 describe("deleteCloudAccount", () => {
+  const confirmIdentity = async () => true;
+
   beforeEach(() => {
     deleteCallLog.calls.length = 0;
     for (const key of Object.keys(deleteCallLog.collections)) {
@@ -148,10 +150,11 @@ describe("deleteCloudAccount", () => {
     }
     deleteCallLog.collections["users/uid1/entries"] = [{ __path: "users/uid1/entries/e1" }];
     deleteCallLog.collections["users/uid1/user_themes"] = [{ __path: "users/uid1/user_themes/t1" }];
+    deleteCallLog.collections["users/uid1/devices"] = [{ __path: "users/uid1/devices/d1" }];
   });
 
   it("deletes entries and user_themes before the parent account doc", async () => {
-    await deleteCloudAccount();
+    await deleteCloudAccount(confirmIdentity);
 
     const entryDeleteIndex = deleteCallLog.calls.indexOf("deleteDoc:users/uid1/entries/e1");
     const themeDeleteIndex = deleteCallLog.calls.indexOf("deleteDoc:users/uid1/user_themes/t1");
@@ -164,16 +167,22 @@ describe("deleteCloudAccount", () => {
     expect(themeDeleteIndex).toBeLessThan(parentDeleteIndex);
   });
 
-  it("deletes the user_themes subcollection specifically (regression: previously left orphaned)", async () => {
-    await deleteCloudAccount();
+  it("deletes the user_themes and devices subcollections", async () => {
+    await deleteCloudAccount(confirmIdentity);
     expect(deleteCallLog.calls).toContain("deleteDoc:users/uid1/user_themes/t1");
+    expect(deleteCallLog.calls).toContain("deleteDoc:users/uid1/devices/d1");
+  });
+
+  it("leaves all cloud data alone when reauthentication is cancelled", async () => {
+    await expect(deleteCloudAccount(async () => false)).resolves.toBe(false);
+    expect(deleteCallLog.calls).toEqual([]);
   });
 
   it("is idempotent when a subcollection is already empty", async () => {
     deleteCallLog.collections["users/uid1/entries"] = [];
     deleteCallLog.collections["users/uid1/user_themes"] = [];
 
-    await expect(deleteCloudAccount()).resolves.toBeUndefined();
+    await expect(deleteCloudAccount(confirmIdentity)).resolves.toBe(true);
     expect(deleteCallLog.calls).toContain("deleteDoc:users/uid1");
   });
 });

@@ -6,6 +6,7 @@ import {
   onAuthStateChanged,
   onIdTokenChanged,
   OAuthProvider,
+  reauthenticateWithCredential,
   signInWithCredential,
   signOut,
   type User,
@@ -16,6 +17,7 @@ import {
   doc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   initializeFirestore,
   limit,
   memoryLocalCache,
@@ -64,7 +66,7 @@ import { backfillLocalThemesToRemote } from "./themeSyncBackfill";
 import { flushSyncUserThemeOutbox } from "./userThemeFlush";
 import { isThemesEnabled } from "./themeSettings";
 import { ingestDesktopRecordMetadata } from "./recordMetadataSync";
-import { canSyncOnDesktopDevice } from "./syncDevices";
+import { canSyncOnDesktopDevice, pauseDesktopDeviceSync } from "./syncDevices";
 
 async function applyRecordMetadataRows(rows: SyncIngestRow[]): Promise<boolean> {
   let changed = false;
@@ -1012,23 +1014,11 @@ export function startPostSignInSync(
   });
 }
 
-/**
- * Applies the Apple OAuth credential from the bridge webview in the **main** window.
- *
- * `signInWithCredential` can throw `auth/failed-precondition` if a non-anonymous user is already
- * signed in (Firebase expects sign-out or `linkWithCredential` for anonymous). We sign out first
- * when replacing an existing session so “Continue with Apple” always applies the fresh credential.
- */
-export async function signInWithAppleCredential(credentialJson: BridgedOAuthCredentialJson): Promise<User> {
-  if (!isFirebaseSyncConfigured()) {
-    throw new Error("Sync is not configured");
-  }
+function parseAppleCredential(credentialJson: BridgedOAuthCredentialJson) {
   const idToken = credentialJson.idToken?.trim();
   if (!idToken) {
     throw new Error("Apple sign-in did not provide an ID token");
   }
-  const auth = getAuth(getOrInitApp());
-  await auth.authStateReady();
   const credential = OAuthProvider.credentialFromJSON({
     ...credentialJson,
     idToken,
@@ -1037,6 +1027,23 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
   if (!credential) {
     throw new Error("Apple sign-in credential could not be built");
   }
+  return credential;
+}
+
+export async function reauthenticateAppleSyncUser(user: User, credentialJson: BridgedOAuthCredentialJson): Promise<User> {
+  const auth = getAuth(getOrInitApp());
+  if (auth.currentUser !== user) throw new Error("The current sign-in changed. Open account settings again.");
+  await reauthenticateWithCredential(user, parseAppleCredential(credentialJson));
+  if (auth.currentUser !== user) throw new Error("The current sign-in changed. Open account settings again.");
+  return user;
+}
+
+/** Applies the Apple credential from the browser bridge or the native macOS sign-in sheet. */
+export async function signInWithAppleCredential(credentialJson: BridgedOAuthCredentialJson): Promise<User> {
+  if (!isFirebaseSyncConfigured()) throw new Error("Sync is not configured");
+  const auth = getAuth(getOrInitApp());
+  await auth.authStateReady();
+  const credential = parseAppleCredential(credentialJson);
 
   const signInAfterClearingSession = async (): Promise<User> => {
     try {
@@ -1052,7 +1059,7 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
   };
 
   const cur = auth.currentUser;
-  const pinnedUid = desktopRecordAccountUid();
+  const pinnedUid = desktopRecordAccountUid(true);
   let blocked = false;
   const stop = pinnedUid ? beforeAuthStateChanged(auth, (next) => {
     if (next && next.uid !== pinnedUid) {
@@ -1092,6 +1099,7 @@ export async function signInWithAppleCredential(credentialJson: BridgedOAuthCred
     throw new Error("Apple sign-in completed, but the Firebase session was not saved");
   }
 
+  setDesktopRecordAccountUid(currentUser.uid);
   return currentUser;
 }
 
@@ -1219,51 +1227,49 @@ export function subscribeDesktopSyncGateSession(
   }
 }
 
-/** Whether this mac is actually signed in, as opposed to merely configured for sync. */
-export function isSignedInForSync(): boolean {
-  if (!isFirebaseSyncConfigured()) return false;
-  try {
-    const user = getAuth(getOrInitApp()).currentUser;
-    return user != null && !user.isAnonymous;
-  } catch {
-    return false;
-  }
-}
+let accountDeletionInFlight = false;
 
-/**
- * Deletes the copy of the record in the cloud, and the account it belonged to.
- *
- * The record on this mac and on the phone is untouched — they just stop meeting. Apple
- * requires a recent sign-in before it will delete an account, and when it asks for one this
- * throws rather than reporting a deletion that did not happen: an account-deletion screen
- * that lies is worse than one that fails.
- */
-export async function deleteCloudAccount(): Promise<void> {
+/** Confirms the signed-in identity before removing cloud data. Local Record data stays intact. */
+export async function deleteCloudAccount(confirmIdentity: (user: User) => Promise<boolean>): Promise<boolean> {
   if (!isFirebaseSyncConfigured()) {
     throw new Error("sync is not set up on this mac");
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user) {
+  if (!user || user.isAnonymous) {
     throw new Error("this mac is not signed in");
   }
-  const db = getOrInitFirestore();
+  if (accountDeletionInFlight) return false;
+  accountDeletionInFlight = true;
+  let resumeSync: (() => void) | undefined;
+  const checkUser = () => {
+    if (auth.currentUser !== user) throw new Error("The current sign-in changed. Open account settings again.");
+  };
+  try {
+    if (!(await confirmIdentity(user))) return false;
+    checkUser();
+    resumeSync = pauseDesktopDeviceSync(user.uid);
+    const db = getOrInitFirestore();
 
-  // The subcollections first: deleting the auth user revokes the credential that authorises this.
-  const entries = await getDocs(collection(db, "users", user.uid, "entries"));
-  for (const d of entries.docs) {
-    await deleteDoc(d.ref);
-  }
-  const userThemes = await getDocs(collection(db, "users", user.uid, "user_themes"));
-  for (const d of userThemes.docs) {
-    await deleteDoc(d.ref);
-  }
-  await deleteDoc(doc(db, "users", user.uid)).catch(() => {
-    // A user document that was never written is not an error.
-  });
-  await user.delete();
-  if (desktopRecordAccountUid() === user.uid) setDesktopRecordAccountUid(null);
-  if (localStorage.getItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY) === user.uid) {
-    localStorage.removeItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY);
+    for (const name of ["entries", "user_themes", "devices"]) {
+      checkUser();
+      const snapshot = await getDocsFromServer(collection(db, "users", user.uid, name));
+      for (const item of snapshot.docs) {
+        checkUser();
+        await deleteDoc(item.ref);
+      }
+    }
+    checkUser();
+    await deleteDoc(doc(db, "users", user.uid));
+    checkUser();
+    await user.delete();
+    if (desktopRecordAccountUid() === user.uid) setDesktopRecordAccountUid(null);
+    if (localStorage.getItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY) === user.uid) {
+      localStorage.removeItem(LOCAL_FIRESTORE_UPLOAD_UID_KEY);
+    }
+    return true;
+  } finally {
+    resumeSync?.();
+    accountDeletionInFlight = false;
   }
 }

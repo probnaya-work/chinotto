@@ -1171,13 +1171,11 @@ export function RecordApp() {
               if (updater.phase === "available") void updater.download();
               else if (updater.phase === "ready") void updater.installAndRestart();
             }}
-            onDeleteAccount={async () => {
-              if (googleAuth.available && googleLinked && !(await googleAuth.run("reauthenticate"))) {
-                return false;
-              }
-              await deleteCloudAccount();
-              return true;
-            }}
+            onDeleteAccount={() => deleteCloudAccount((user) =>
+              googleAuth.available && hasGoogleSignIn(user)
+                ? googleAuth.run("reauthenticate")
+                : appleAuth.reauthenticate(user)
+            )}
             onLeave={() => setSurface(null)}
           />
         ) : atEdge ? (
