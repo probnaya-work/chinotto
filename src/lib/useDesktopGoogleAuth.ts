@@ -3,25 +3,24 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { desktopGoogleAuth, applyGoogleIdentity, type GoogleAction } from "./desktopGoogleIdentity";
 import { isFirebaseSyncConfigured } from "./firebaseConfig";
 import { IS_MAC_APP_STORE } from "./distribution";
-import { IS_WINDOWS } from "./desktopPlatform";
 import { isTauriShell } from "./recordDevData";
 
-export function desktopGoogleClientId() {
-  const id = import.meta.env.VITE_GOOGLE_DESKTOP_CLIENT_ID?.trim();
-  const onMac = typeof navigator !== "undefined" && /^Mac/i.test(navigator.platform);
-  return isTauriShell() && !IS_MAC_APP_STORE && (onMac || IS_WINDOWS) &&
-    isFirebaseSyncConfigured() && id && /^[A-Za-z0-9-]{1,128}\.apps\.googleusercontent\.com$/.test(id)
-    ? id
-    : null;
-}
-
 export function useDesktopGoogleAuth(active: boolean) {
+  const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef<symbol | null>(null);
   const nativeCancellation = useRef<Promise<unknown>>(Promise.resolve());
-  const clientId = desktopGoogleClientId();
   const clearError = useCallback(() => setError(null), []);
+
+  useEffect(() => {
+    if (!isTauriShell() || IS_MAC_APP_STORE || !isFirebaseSyncConfigured()) return;
+    let mounted = true;
+    void invoke<boolean>("google_oauth_available").then((configured) => {
+      if (mounted) setAvailable(configured);
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   const cancelPending = useCallback(() => {
     if (attempt.current) {
@@ -41,7 +40,7 @@ export function useDesktopGoogleAuth(active: boolean) {
   }, [active, cancel, cancelPending]);
 
   const run = useCallback(async (action: GoogleAction): Promise<boolean> => {
-    if (!clientId || !active || attempt.current) return false;
+    if (!available || !active || attempt.current) return false;
     const currentAttempt = Symbol();
     const isCurrent = () => attempt.current === currentAttempt;
     attempt.current = currentAttempt;
@@ -54,7 +53,7 @@ export function useDesktopGoogleAuth(active: boolean) {
       await auth.authStateReady();
       if (!isCurrent()) return false;
       const user = auth.currentUser;
-      const token = await invoke<string | null>("start_google_oauth", { clientId });
+      const token = await invoke<string | null>("start_google_oauth");
       if (!token || !isCurrent()) return false;
       await applyGoogleIdentity(auth, user, token, action, isCurrent);
       return isCurrent();
@@ -71,7 +70,7 @@ export function useDesktopGoogleAuth(active: boolean) {
         setBusy(false);
       }
     }
-  }, [active, clientId]);
+  }, [active, available]);
 
-  return { available: clientId !== null, busy, error, run, cancel, clearError };
+  return { available, busy, error, run, cancel, clearError };
 }

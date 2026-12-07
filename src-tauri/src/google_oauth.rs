@@ -89,6 +89,17 @@ fn valid_client_id(client_id: &str) -> bool {
         })
 }
 
+fn configured_client() -> Option<(&'static str, &'static str)> {
+    if !cfg!(target_os = "windows")
+        && !cfg!(all(target_os = "macos", feature = "direct-distribution"))
+    {
+        return None;
+    }
+    let id = option_env!("CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID")?.trim();
+    let secret = option_env!("CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET")?.trim();
+    (valid_client_id(id) && !secret.is_empty()).then_some((id, secret))
+}
+
 fn authorize_url(
     client_id: &str,
     redirect: &str,
@@ -248,21 +259,14 @@ fn check_claims(token: &str, client_id: &str, nonce: &str) -> bool {
 }
 
 async fn exchange_code(
-    client_id: &str,
+    client: (&str, &str),
     redirect: &str,
     verifier: &str,
     code: &str,
     nonce: &str,
 ) -> Result<String, String> {
-    let mut encoded = tauri::Url::parse(TOKEN_URL).expect("fixed Google token URL");
-    encoded.query_pairs_mut().extend_pairs([
-        ("client_id", client_id),
-        ("redirect_uri", redirect),
-        ("code", code),
-        ("code_verifier", verifier),
-        ("grant_type", "authorization_code"),
-    ]);
-    let form = encoded.query().expect("form fields");
+    let (client_id, client_secret) = client;
+    let form = token_exchange_form(client_id, client_secret, redirect, verifier, code);
     let request_failed = "Could not reach Google to finish sign-in.";
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -272,7 +276,7 @@ async fn exchange_code(
     let response = client
         .post(TOKEN_URL)
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(form.to_owned())
+        .body(form)
         .send()
         .await
         .map_err(|_| request_failed)?;
@@ -291,22 +295,40 @@ async fn exchange_code(
     Ok(token.id_token)
 }
 
+fn token_exchange_form(
+    client_id: &str,
+    client_secret: &str,
+    redirect: &str,
+    verifier: &str,
+    code: &str,
+) -> String {
+    let mut encoded = tauri::Url::parse(TOKEN_URL).expect("fixed Google token URL");
+    encoded.query_pairs_mut().extend_pairs([
+        ("client_id", client_id),
+        ("client_secret", client_secret),
+        ("redirect_uri", redirect),
+        ("code", code),
+        ("code_verifier", verifier),
+        ("grant_type", "authorization_code"),
+    ]);
+    encoded.query().expect("form fields").to_owned()
+}
+
+#[tauri::command]
+pub fn google_oauth_available(window: tauri::WebviewWindow) -> bool {
+    window.label() == "main" && configured_client().is_some()
+}
+
 #[tauri::command]
 pub async fn start_google_oauth(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, GoogleOAuthState>,
-    client_id: String,
 ) -> Result<Option<String>, String> {
-    if window.label() != "main"
-        || (!cfg!(target_os = "windows")
-            && !cfg!(all(target_os = "macos", feature = "direct-distribution")))
-    {
+    if window.label() != "main" {
         return Err("Google sign-in is unavailable in this build.".into());
     }
-    if !valid_client_id(&client_id) {
-        return Err("Google sign-in needs a desktop OAuth client ID.".into());
-    }
+    let client = configured_client().ok_or("Google sign-in is unavailable in this build.")?;
     let attempt = state.begin()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .map_err(|_| "Could not open the local Google sign-in callback.")?;
@@ -320,7 +342,7 @@ pub async fn start_google_oauth(
     let callback_state = random_value();
     let nonce = random_value();
     let verifier = random_value();
-    let authorize = authorize_url(&client_id, &redirect, &callback_state, &nonce, &verifier);
+    let authorize = authorize_url(client.0, &redirect, &callback_state, &nonce, &verifier);
     app.opener()
         .open_url(authorize.as_str(), None::<&str>)
         .map_err(|_| "Could not open the browser for Google sign-in.")?;
@@ -334,7 +356,7 @@ pub async fn start_google_oauth(
     if attempt.cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let result = exchange_code(&client_id, &redirect, &verifier, &code, &nonce).await;
+    let result = exchange_code(client, &redirect, &verifier, &code, &nonce).await;
     if attempt.cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
@@ -376,6 +398,25 @@ mod tests {
         assert_eq!(query["scope"], "openid email profile");
         assert_eq!(query["nonce"], "nonce");
         assert!(!query.contains_key("code_verifier"));
+        assert!(!query.contains_key("client_secret"));
+    }
+
+    #[test]
+    fn sends_the_desktop_client_credential_and_pkce_verifier_in_the_token_form() {
+        let body = token_exchange_form(
+            "test.apps.googleusercontent.com",
+            "test+credential",
+            "http://127.0.0.1:78/chinotto-google-oauth",
+            "verifier",
+            "test&code",
+        );
+        let mut url = tauri::Url::parse(TOKEN_URL).unwrap();
+        url.set_query(Some(&body));
+        let form: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        assert_eq!(form["client_secret"], "test+credential");
+        assert_eq!(form["code_verifier"], "verifier");
+        assert_eq!(form["code"], "test&code");
+        assert_eq!(form["grant_type"], "authorization_code");
     }
 
     #[test]

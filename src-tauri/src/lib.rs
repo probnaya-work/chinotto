@@ -2217,6 +2217,7 @@ pub fn run() {
             record_commands::remove_fragment,
             native_apple_sign_in,
             cancel_native_apple_sign_in,
+            google_oauth::google_oauth_available,
             google_oauth::start_google_oauth,
             google_oauth::cancel_google_oauth,
             oauth_dev_bridge::start_oauth_dev_bridge_listener,
