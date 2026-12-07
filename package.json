@@ -22,7 +22,7 @@
     "test:rs": "cd src-tauri && cargo test",
     "test:ts": "node --import tsx --test src/lib/urlInText.test.ts && vitest run",
     "build:macos": "npm run build && CI=false ./scripts/tauri-direct.sh build && ./scripts/sign-macos.sh",
-    "build:windows": "tauri build --target x86_64-pc-windows-msvc --no-sign -- --no-default-features",
+    "build:windows": "node scripts/build-windows.mjs",
     "build:macos-app": "npm run build && CI=false ./scripts/tauri-direct.sh build -b app -c '{\"bundle\":{\"createUpdaterArtifacts\":false}}' && ./scripts/sign-macos.sh",
     "build:macos-app:native": "npm run build && CI=false ./scripts/tauri-direct.sh build -b app -c '{\"bundle\":{\"createUpdaterArtifacts\":false}}' && ./scripts/codesign-macos-dev.sh",
     "build:mas:prepare": "./scripts/build-mas-testflight.sh --prepare-only",
