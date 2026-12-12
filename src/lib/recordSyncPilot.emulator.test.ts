@@ -108,14 +108,26 @@ describe.skipIf(process.env.CHINOTTO_SYNC_EMULATOR_TEST !== "1")("Chinotto Sync 
         history: [{ body: entry.text, supersededAt: "2026-11-02T10:00:00.000Z" }],
       }, digest);
       await publishRecordMetadata(desktopDb, owner.uid, entry.id, original.wire, digest, () => true);
-      const [mac, phone] = await Promise.all([corrected("Mac wording"), corrected("Phone wording")]);
-      await Promise.all([
-        publishRecordMetadata(desktopDb, owner.uid, entry.id, mac.wire, digest, () => true),
-        publishRecordMetadata(otherDb, owner.uid, entry.id, phone.wire, digest, () => true),
+      const [desktopEdit, otherEdit] = await Promise.all([
+        corrected("Desktop wording"),
+        corrected("Other device wording"),
       ]);
-      const merged = (await getDocFromServer(recordOnOtherDevice)).data()!;
-      const wire = await readRecordWire(entry.id, merged.record, digest);
-      expect(heads(wire).map((id) => wire.wordings[id].body).sort()).toEqual(["Mac wording", "Phone wording"]);
+      await Promise.all([
+        publishRecordMetadata(desktopDb, owner.uid, entry.id, desktopEdit.wire, digest, () => true),
+        publishRecordMetadata(otherDb, owner.uid, entry.id, otherEdit.wire, digest, () => true),
+      ]);
+      const recordOnDesktop = doc(desktopDb, "users", owner.uid, "entries", entry.id);
+      const merged = await Promise.all([
+        getDocFromServer(recordOnDesktop),
+        getDocFromServer(recordOnOtherDevice),
+      ]);
+      for (const record of merged) {
+        const wire = await readRecordWire(entry.id, record.data()!.record, digest);
+        expect(heads(wire).map((id) => wire.wordings[id].body).sort()).toEqual([
+          "Desktop wording",
+          "Other device wording",
+        ]);
+      }
 
       await setDoc(doc(otherDb, "users", owner.uid, "devices", "other-device"), { name: "Other device" });
       await setDoc(doc(otherDb, "users", owner.uid, "devices", "desktop"), { revokedAt: new Date() }, { merge: true });
