@@ -446,6 +446,47 @@ mod tests {
     }
 
     #[test]
+    fn receives_the_browser_callback_over_ipv4_loopback() {
+        use std::{io, net::SocketAddr, sync::mpsc};
+
+        fn browser_request(addr: SocketAddr, query: &str) -> io::Result<String> {
+            let timeout = Duration::from_secs(3);
+            let mut stream = TcpStream::connect_timeout(&addr, timeout)?;
+            stream.set_read_timeout(Some(timeout))?;
+            stream.set_write_timeout(Some(timeout))?;
+            write!(
+                stream,
+                "GET {CALLBACK}?{query} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+            )?;
+            let mut response = String::new();
+            stream.read_to_string(&mut response)?;
+            Ok(response)
+        }
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cancelled = AtomicBool::new(false);
+        let (sender, receiver) = mpsc::channel();
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let result = wait_for_callback(listener, "expected", &cancelled);
+                let _ = sender.send(result);
+            });
+
+            let rejected = browser_request(addr, "state=wrong&code=sample");
+            let accepted = browser_request(addr, "state=expected&code=sample%2Bcode");
+            let result = receiver.recv_timeout(Duration::from_secs(3));
+            cancelled.store(true, Ordering::Release);
+
+            assert!(rejected.unwrap().starts_with("HTTP/1.1 400 Bad Request"));
+            assert!(accepted.unwrap().starts_with("HTTP/1.1 200 OK"));
+            assert_eq!(result.unwrap().unwrap().as_deref(), Some("sample+code"));
+        });
+    }
+
+    #[test]
     fn cancelled_attempt_cannot_clear_a_new_attempt() {
         let state = GoogleOAuthState::default();
         let old = state.begin().unwrap();
