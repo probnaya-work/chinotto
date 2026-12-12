@@ -50,6 +50,39 @@ jobs:
             } while ($true)
           } finally {
             if (!$app.HasExited) {
+              if ($app.MainWindowHandle -ne 0) {
+                try {
+                  Add-Type -AssemblyName System.Drawing
+                  Add-Type @'
+                  using System;
+                  using System.Runtime.InteropServices;
+                  public static class PreviewWindow {
+                    [StructLayout(LayoutKind.Sequential)]
+                    public struct Rect { public int Left, Top, Right, Bottom; }
+                    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+                    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+                  }
+          '@
+                  [void] [PreviewWindow]::SetForegroundWindow($app.MainWindowHandle)
+                  Start-Sleep -Seconds 3
+                  $bounds = [PreviewWindow+Rect]::new()
+                  if (![PreviewWindow]::GetWindowRect($app.MainWindowHandle, [ref] $bounds)) {
+                    throw 'Could not read the Chinotto window bounds'
+                  }
+                  $size = [System.Drawing.Size]::new($bounds.Right - $bounds.Left, $bounds.Bottom - $bounds.Top)
+                  $bitmap = [System.Drawing.Bitmap]::new($size.Width, $size.Height)
+                  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                  try {
+                    $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $size)
+                    $bitmap.Save((Join-Path $env:RUNNER_TEMP 'Chinotto-Windows.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+                  } finally {
+                    $graphics.Dispose()
+                    $bitmap.Dispose()
+                  }
+                } catch {
+                  Write-Warning "Could not capture preview: $_"
+                }
+              }
               if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000)) { $app.Kill() }
             }
           }
@@ -58,3 +91,8 @@ jobs:
           name: chinotto-windows-x64-preview
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chinotto-windows-screenshot
+          path: ${{ runner.temp }}/Chinotto-Windows.png
+          if-no-files-found: warn
