@@ -1979,6 +1979,31 @@ fn set_app_icon(app: tauri::AppHandle, png_base64: String) -> Result<(), String>
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn set_windows_taskbar_icon(window: &tauri::WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, WM_SETICON};
+
+    // tauri-build embeds icons/icon.ico under the Windows application icon resource ID.
+    const APP_ICON_RESOURCE: usize = 32512;
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    // SAFETY: A null module name selects the process executable. The resource ID is
+    // encoded as a Win32 integer resource. LoadIconW returns a shared handle that the
+    // system retains, and hwnd belongs to the live Tauri window on this GUI thread.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        if module.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let icon = LoadIconW(module, APP_ICON_RESOURCE as *const u16);
+        if icon.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, icon as isize);
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn set_macos_dock_icon(png_bytes: &[u8]) -> Result<(), String> {
     use objc2::rc::Allocated;
@@ -2145,6 +2170,10 @@ pub fn run() {
             // minimized or behind other apps; force a visible, focused main window on startup.
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let Some(main) = app.handle().get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                if let Err(error) = set_windows_taskbar_icon(&main) {
+                    log::warn!("Could not set the Windows taskbar icon: {error}");
+                }
                 let _ = main.unminimize();
                 let _ = main.show();
                 let _ = main.set_focus();

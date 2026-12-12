@@ -61,6 +61,7 @@ jobs:
                     public struct Rect { public int Left, Top, Right, Bottom; }
                     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
                     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+                    [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam);
                   }
           '@
                   [void] [PreviewWindow]::SetForegroundWindow($app.MainWindowHandle)
@@ -82,6 +83,10 @@ jobs:
                 } catch {
                   Write-Warning "Could not capture preview: $_"
                 }
+                # WM_GETICON, ICON_BIG. The small caption icon is checked separately by the screenshot.
+                $taskbarIcon = [PreviewWindow]::SendMessageW($app.MainWindowHandle, 0x7f, [UIntPtr]::new(1), [IntPtr]::Zero)
+                if ($taskbarIcon -eq [IntPtr]::Zero) { throw 'Chinotto did not set its taskbar icon' }
+                Write-Host 'Chinotto set a large window icon for the taskbar.'
               }
               if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000)) { $app.Kill() }
             }
