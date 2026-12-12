@@ -248,12 +248,11 @@ def main() -> None:
         ("Square310x310Logo.png", 310), ("StoreLogo.png", 50),
     ]:
         save(square_logo(px), ICONS / name)
-    # One drawing with Pillow-downscaled sizes: the .ico is a Windows artefact this
-    # product does not ship, and per-size artwork inside an .ico would have to be built by
-    # hand. Recorded rather than pretended otherwise.
+    # Give Explorer bitmap frames and draw the mark for each taskbar scale.
     app_icon(256).save(
-        ICONS / "icon.ico", format="ICO",
-        sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        ICONS / "icon.ico", format="ICO", bitmap_format="bmp",
+        sizes=[(px, px) for px in (16, 20, 24, 32, 40, 48, 64, 128, 256)],
+        append_images=[app_icon(px) for px in (16, 20, 24, 32, 40, 48, 64, 128)],
     )
     print(f"  {(ICONS / 'icon.ico').relative_to(ROOT)}")
 
