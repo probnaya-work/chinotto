@@ -57,57 +57,63 @@ jobs:
           $installDir = Join-Path $env:RUNNER_TEMP 'ChinottoPreview'
           $setup = Start-Process -FilePath $setups[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "NSIS setup exited with $($setup.ExitCode)" }
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class PreviewWindow {
+            [StructLayout(LayoutKind.Sequential)]
+            public struct Rect { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam);
+          }
+          '@
           $app = Start-Process -FilePath (Join-Path $installDir 'Chinotto.exe') -PassThru
           try {
             $database = Join-Path $env:APPDATA 'app.chinotto/chinotto.db'
             $deadline = (Get-Date).AddSeconds(45)
+            $taskbarIcon = [IntPtr]::Zero
             do {
               Start-Sleep -Seconds 1
               $app.Refresh()
               if ($app.HasExited) { throw "Chinotto exited with $($app.ExitCode)" }
-              if ($app.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $database)) { break }
-              if ((Get-Date) -ge $deadline) { throw "Chinotto did not open its window and local database" }
-            } while ($true)
-          } finally {
-            if (!$app.HasExited) {
-              if ($app.MainWindowHandle -ne 0) {
-                try {
-                  Add-Type -AssemblyName System.Drawing
-                  Add-Type @'
-                  using System;
-                  using System.Runtime.InteropServices;
-                  public static class PreviewWindow {
-                    [StructLayout(LayoutKind.Sequential)]
-                    public struct Rect { public int Left, Top, Right, Bottom; }
-                    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
-                    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
-                    [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam);
-                  }
-          '@
-                  [void] [PreviewWindow]::SetForegroundWindow($app.MainWindowHandle)
-                  Start-Sleep -Seconds 3
-                  $bounds = [PreviewWindow+Rect]::new()
-                  if (![PreviewWindow]::GetWindowRect($app.MainWindowHandle, [ref] $bounds)) {
-                    throw 'Could not read the Chinotto window bounds'
-                  }
-                  $size = [System.Drawing.Size]::new($bounds.Right - $bounds.Left, $bounds.Bottom - $bounds.Top)
-                  $bitmap = [System.Drawing.Bitmap]::new($size.Width, $size.Height)
-                  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-                  try {
-                    $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $size)
-                    $bitmap.Save((Join-Path $env:RUNNER_TEMP 'Chinotto-Windows.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-                  } finally {
-                    $graphics.Dispose()
-                    $bitmap.Dispose()
-                  }
-                } catch {
-                  Write-Warning "Could not capture preview: $_"
-                }
-                # WM_GETICON, ICON_BIG. The small caption icon is checked separately by the screenshot.
-                $taskbarIcon = [PreviewWindow]::SendMessageW($app.MainWindowHandle, 0x7f, [UIntPtr]::new(1), [IntPtr]::Zero)
-                if ($taskbarIcon -eq [IntPtr]::Zero) { throw 'Chinotto did not set its taskbar icon' }
-                Write-Host 'Chinotto set a large window icon for the taskbar.'
+              $window = $app.MainWindowHandle
+              if ($window -ne 0 -and $app.MainWindowTitle -eq 'Chinotto') {
+                # WM_GETICON, ICON_BIG. Wait for the main window to finish starting before capture.
+                $taskbarIcon = [PreviewWindow]::SendMessageW($window, 0x7f, [UIntPtr]::new(1), [IntPtr]::Zero)
+                if ($taskbarIcon -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $database)) { break }
               }
+            } while ((Get-Date) -lt $deadline)
+            if ($window -eq 0 -or $app.MainWindowTitle -ne 'Chinotto' -or !(Test-Path -LiteralPath $database)) {
+              throw "Chinotto did not open its main window and local database (window title: '$($app.MainWindowTitle)')"
+            }
+            if ($taskbarIcon -eq [IntPtr]::Zero) { throw 'Chinotto did not set its taskbar icon' }
+            Write-Host 'Chinotto set a large window icon for the taskbar.'
+
+            try {
+              Add-Type -AssemblyName System.Drawing
+              [void] [PreviewWindow]::SetForegroundWindow($window)
+              Start-Sleep -Seconds 3
+              $bounds = [PreviewWindow+Rect]::new()
+              if (![PreviewWindow]::GetWindowRect($window, [ref] $bounds)) {
+                throw 'Could not read the Chinotto window bounds'
+              }
+              $size = [System.Drawing.Size]::new($bounds.Right - $bounds.Left, $bounds.Bottom - $bounds.Top)
+              $bitmap = [System.Drawing.Bitmap]::new($size.Width, $size.Height)
+              $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+              try {
+                $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $size)
+                $bitmap.Save((Join-Path $env:RUNNER_TEMP 'Chinotto-Windows.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+              } finally {
+                $graphics.Dispose()
+                $bitmap.Dispose()
+              }
+            } catch {
+              Write-Warning "Could not capture preview: $_"
+            }
+          } finally {
+            $app.Refresh()
+            if (!$app.HasExited) {
               if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000)) { $app.Kill() }
             }
           }
