@@ -136,14 +136,14 @@ export function Settings(props: SettingsProps) {
               voice · hold <Key>space</Key> at the edge, or <Key>⌥space</Key> anywhere on the
               mac. tap locks; <Key>esc</Key> drops.
             </div></> : null}
-            <div style={{ color: "var(--ink-far)" }}>
+            {!IS_WINDOWS ? <div style={{ color: "var(--ink-far)" }}>
               microphone · {micLine}{" "}
               {props.microphone === "denied" ? (
                 <Verb onClick={props.onOpenSystemSettings}>
                   open system settings ›
                 </Verb>
               ) : null}
-            </div>
+            </div> : null}
           </Stack>
         </Row>
 
@@ -179,7 +179,7 @@ export function Settings(props: SettingsProps) {
             </div>
             <Secondary>
               {props.appearance === "system"
-                ? "follows the mac. dark is the record’s home; light is a full second appearance, not a washed-out dark one."
+                ? (IS_WINDOWS ? "follows Windows appearance." : "follows macOS appearance.")
                 : props.appearance === "light"
                   ? "a warm field, graphite words. the same distances, with softer lines."
                   : "the ink field, always."}
