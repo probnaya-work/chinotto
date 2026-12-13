@@ -17,6 +17,7 @@ import { clockLabel, dayLabel } from "./format";
 import type { SyncDevice } from "../../lib/syncDevices";
 import type { WordingConflict } from "../../lib/recordApi";
 import { DESKTOP_DEVICE } from "../../lib/desktopPlatform";
+import { RecordSyncProgress, SyncPulse, type RecordSyncState } from "./RecordSyncProgress";
 import { Verb } from "./Verb";
 
 export type SyncState = "off" | "connecting" | "checking" | "revoked" | "on" | "error";
@@ -27,6 +28,8 @@ export interface SyncProps {
   /** How many local moments have not reached the other devices yet. */
   pending: number;
   failed?: number;
+  recordSync?: RecordSyncState | null;
+  onRetryRecordSync?: () => void;
   /** Null while there is nothing truthful to list. */
   devices: SyncDevice[] | null;
   conflicts: WordingConflict[];
@@ -68,6 +71,7 @@ export function Sync(props: SyncProps) {
 
   const pendingPhrase =
     props.pending === 1 ? "1 moment is" : `${props.pending} moments are`;
+  const recordLoading = props.state === "on" && props.recordSync === "loading" && props.onRetryRecordSync;
 
   return (
     <div>
@@ -92,10 +96,7 @@ export function Sync(props: SyncProps) {
       >
         {props.state === "off" ? (
           <>
-            <Head>the record can follow you to your phone.</Head>
-            <Secondary>
-              local by default. sync is optional, and never in the way of leaving a fragment.
-            </Secondary>
+            <Head>take your record with you.</Head>
             {props.onContinueWithApple ? <div style={{ display: "flex", gap: "36px", alignItems: "flex-start", marginTop: "6px" }}>
               <QrTile url={props.qrUrl} />
               <div
@@ -133,8 +134,8 @@ export function Sync(props: SyncProps) {
             {props.onContinueWithGoogle ? (
               <>
                 <Secondary>
-                  use Google to open your linked Record or start your first one. If you already
-                  sync with Apple, link Google in Sync on your iPhone or Mac first.
+                  use the Google account linked to your Record. if you sync with Apple,
+                  link Google in Sync on your iPhone or Mac first.
                 </Secondary>
                 <div>
                   <Verb filled onClick={props.onContinueWithGoogle} style={signInButton}>
@@ -160,24 +161,7 @@ export function Sync(props: SyncProps) {
         {props.state === "connecting" ? (
           <>
             <div style={{ display: "flex", alignItems: "center", gap: "22px" }}>
-              <span
-                aria-hidden="true"
-                style={{ display: "flex", alignItems: "center", gap: "3px", height: "24px" }}
-              >
-                {["0.9s", "1.1s", "0.7s"].map((d) => (
-                  <span
-                    key={d}
-                    className="chinotto-rec-bar"
-                    style={{
-                      display: "inline-block",
-                      width: "3px",
-                      height: "24px",
-                      background: "var(--live)",
-                      animation: `chinotto-rec ${d} ease-in-out infinite`,
-                    }}
-                  />
-                ))}
-              </span>
+              <SyncPulse />
               <Head>connecting {DESKTOP_DEVICE}…</Head>
             </div>
             <Secondary>finish signing in to sync the record.</Secondary>
@@ -187,15 +171,16 @@ export function Sync(props: SyncProps) {
           </>
         ) : null}
 
-        {props.state === "on" ? (
+        {recordLoading ? <RecordSyncProgress state="loading" onRetry={recordLoading} prominent /> : null}
+
+        {props.state === "on" && !recordLoading ? (
           <>
-            <Head>{props.offline ? `sync is on. ${DESKTOP_DEVICE} is offline.` : "sync is on."}</Head>
-            <Secondary>
-              {props.offline
-                ? "everything you leave still lands here first."
-                : "new moments go across in the background. nothing here waits on it."}
-            </Secondary>
-            {props.googleLinked ? <Secondary>Google is linked to this record.</Secondary> : null}
+            {props.recordSync && props.onRetryRecordSync ? (
+              <RecordSyncProgress state={props.recordSync} onRetry={props.onRetryRecordSync} prominent />
+            ) : (
+              <Head>{props.offline ? `sync is on. ${DESKTOP_DEVICE} is offline.` : "sync is on."}</Head>
+            )}
+            {props.googleLinked ? <Secondary>Google linked.</Secondary> : null}
             {props.onLinkGoogle ? (
               <div><Verb onClick={props.onLinkGoogle}>link Google</Verb></div>
             ) : null}
@@ -213,8 +198,7 @@ export function Sync(props: SyncProps) {
                   paddingLeft: "18px",
                 }}
               >
-                offline · {pendingPhrase} waiting here. they go the moment {DESKTOP_DEVICE} is back
-                online; nothing needs you.
+                {pendingPhrase} waiting to sync.
               </div>
             ) : null}
 
@@ -239,10 +223,7 @@ export function Sync(props: SyncProps) {
               </div>
 
               {props.devices === null ? (
-                <Secondary>
-                  the device list has not arrived yet. nothing is wrong; it comes with the
-                  next check-in.
-                </Secondary>
+                <Secondary>waiting for the device list.</Secondary>
               ) : (
                 props.devices.map((d) => (
                   <div key={d.id}>
@@ -296,8 +277,7 @@ export function Sync(props: SyncProps) {
                     fontVariationSettings: "'wdth' 92",
                   }}
                 >
-                  no other device · open chinotto on a phone and point it at
-                  getchinotto.app/sync
+                  no other device yet.
                 </div>
               ) : null}
             </div>
@@ -365,7 +345,7 @@ export function Sync(props: SyncProps) {
           places while the devices were apart, both are here, and only the person can say
           which one the record should read.
         */}
-        {props.conflicts.length > 0 && props.state === "on" ? (
+        {props.conflicts.length > 0 && props.state === "on" && !recordLoading ? (
           <div
             style={{
               marginTop: "10px",
@@ -458,12 +438,6 @@ export function Sync(props: SyncProps) {
           </div>
         ) : null}
 
-        <div style={{ marginTop: "18px", ...metaStyle(), color: "var(--ink-functional)" }}>
-          the whole record is on every device. a correction in two places at once is not a
-          problem to solve — both wordings are kept and you choose which one shows. removing
-          a moment on one device removes it everywhere, with the same eight seconds to bring
-          it back.
-        </div>
       </div>
     </div>
   );

@@ -22,6 +22,7 @@ import { listen } from "@tauri-apps/api/event";
 import * as api from "../../lib/recordApi";
 import type { Fragment, HeldFragment } from "../../lib/recordApi";
 import { Record } from "./Record";
+import { RecordSyncProgress, type RecordSyncState } from "./RecordSyncProgress";
 import { useFindInput } from "./useFindInput";
 import { RestoreArchive } from "./RestoreArchive";
 import { useRecordPrivacy, recordCanRead, recordEpoch, authenticateRecord } from "../../lib/recordPrivacy";
@@ -241,6 +242,8 @@ export function RecordApp() {
   const [phoneReady, setPhoneReady] = useState(false);
   const [syncUid, setSyncUid] = useState<string | null>(null);
   const [deviceAccess, setDeviceAccess] = useState<{ uid: string; state: DesktopDeviceAccess } | null>(null);
+  const [recordSyncResult, setRecordSyncResult] = useState<{ uid: string; loaded: boolean } | null>(null);
+  const [recordSyncAttempt, setRecordSyncAttempt] = useState(0);
 
   const accountSurface = surface === "sync" || surface === "settings";
   const appleAuth = useAppleSyncOAuth({ active: accountSurface });
@@ -274,6 +277,14 @@ export function RecordApp() {
   const [online, setOnline] = useState(() =>
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
+  const initialRecordResult = recordSyncResult?.uid === syncUid ? recordSyncResult : null;
+  const recordSync: RecordSyncState | null = access !== "active" || initialRecordResult?.loaded
+    ? null
+    : !online ? "offline" : initialRecordResult ? "failed" : "loading";
+  const retryRecordSync = () => {
+    setRecordSyncResult(null);
+    setRecordSyncAttempt((attempt) => attempt + 1);
+  };
   /** Ticks the edit window's countdown; the value is derived from `justSaved.at`. */
   const [, setTick] = useState(0);
 
@@ -303,7 +314,7 @@ export function RecordApp() {
   const atEdge = focusId === null;
 
   const reload = useCallback(async () => {
-    if (!recordCanRead()) return;
+    if (!recordCanRead()) return false;
     const epoch = recordEpoch();
     try {
       const [all, holds] = await Promise.all([
@@ -312,7 +323,7 @@ export function RecordApp() {
         api.allFragments(),
         api.heldFragments(),
       ]);
-      if (!recordCanRead() || epoch !== recordEpoch()) return;
+      if (!recordCanRead() || epoch !== recordEpoch()) return false;
       setFragments(all);
       setHeld(holds);
       // One pass for everything, rather than a query per row.
@@ -324,12 +335,14 @@ export function RecordApp() {
       // The menu bar states `today · n` and wears its waiting modifier whether or not this
       // window is open, so it is told whenever the Record has been re-read.
       void api.refreshTray(isFirebaseSyncConfigured()).catch(() => {});
+      return true;
     } catch (e) {
-      if (!recordCanRead() || epoch !== recordEpoch()) return;
+      if (!recordCanRead() || epoch !== recordEpoch()) return false;
       setLoaded(true);
       // Reading the Record can fail; capture cannot. Surfacing this quietly rather than
       // blocking the surface keeps that distinction true.
       setError(String(e));
+      return false;
     }
   }, []);
 
@@ -458,7 +471,9 @@ export function RecordApp() {
   }, []);
 
   useEffect(() => subscribeSyncAuth((user) => {
-    setSyncUid(user && !user.isAnonymous ? user.uid : null);
+    const uid = user && !user.isAnonymous ? user.uid : null;
+    setRecordSyncResult((result) => result?.uid === uid ? result : null);
+    setSyncUid(uid);
   }), []);
 
   useEffect(() => {
@@ -713,17 +728,27 @@ export function RecordApp() {
     if (!isFirebaseSyncConfigured()) return;
 
     let stopped = false;
-    const stopIngest = access === "active" ? startDesktopFirestoreIngest(() => {
-      // Something arrived from another device; make it part of the Record.
-      void (async () => {
-        try {
-          await api.projectEntriesIntoRecord();
-          if (!stopped) await reload();
-        } catch (e) {
-          console.warn("[bridge] projecting after ingest failed", e);
-        }
-      })();
-    }) : undefined;
+    const projectAndReload = async () => {
+      if (stopped) return false;
+      try {
+        await api.projectEntriesIntoRecord();
+        return !stopped && await reload();
+      } catch (e) {
+        console.warn("[bridge] projecting after ingest failed", e);
+        return false;
+      }
+    };
+    const stopIngest = access === "active" && syncUid ? startDesktopFirestoreIngest(
+      () => { void projectAndReload(); },
+      (readFromServer) => {
+        void projectAndReload().then((reloaded) => {
+          if (stopped) return;
+          setRecordSyncResult((result) => result?.uid === syncUid && result.loaded
+            ? result
+            : { uid: syncUid, loaded: readFromServer && reloaded });
+        });
+      },
+    ) : undefined;
     const stopUpload = access === "active" ? startLocalEntriesFirestoreUploadOnAuth() : undefined;
     const sendMetadata = () => void flushDesktopRecordMetadata();
     const metadataTimer = setInterval(sendMetadata, 15_000);
@@ -747,7 +772,7 @@ export function RecordApp() {
       stopUpload?.();
       clearInterval(metadataTimer);
     };
-  }, [reload, locked, access, syncUid]);
+  }, [reload, locked, access, syncUid, recordSyncAttempt]);
 
   // ---- leaving a fragment ---------------------------------------------------------------
 
@@ -1029,6 +1054,8 @@ export function RecordApp() {
             offline={!online}
             pending={pendingToSync}
             failed={failedToSync}
+            recordSync={recordSync}
+            onRetryRecordSync={retryRecordSync}
             devices={devices}
             conflicts={conflicts}
             now={now}
@@ -1083,8 +1110,11 @@ export function RecordApp() {
           <Settings
             version={APP_VERSION}
             protection={IS_WINDOWS ? undefined : { ...protection, onToggle: () => void authenticateRecord(protection.enabled ? 'disable' : 'enable') }}
-            syncLine={settingsSyncLine(syncState, !online, devices, pendingToSync)}
-            syncVerb={syncState === "off" ? "set up" : syncState === "error" ? "fix" : "manage"}
+            syncLine={recordSync === "loading" ? "loading your record…"
+              : recordSync === "offline" ? "waiting for a connection."
+              : recordSync === "failed" ? "couldn’t load your record."
+              : settingsSyncLine(syncState, !online, devices, pendingToSync)}
+            syncVerb={syncState === "off" ? "set up" : syncState === "error" || recordSync === "failed" ? "fix" : "manage"}
             onOpenSync={() => setSurface("sync")}
             hasAccount={signedIn}
             googleAccount={googleLinked}
@@ -1147,7 +1177,7 @@ export function RecordApp() {
             }}
             updateLine={
               IS_WINDOWS
-                ? "install the next Windows build when it is available"
+                ? "Windows beta · updates are installed manually"
                 : IS_MAC_APP_STORE
                 ? "updates arrive through the Mac App Store"
                 : updater.phase === "available" && updater.version
@@ -1317,6 +1347,9 @@ export function RecordApp() {
                 anchor={anchor}
                 query={query || null}
                 loaded={loaded}
+                syncProgress={recordSync && !isFind ? (
+                  <RecordSyncProgress state={recordSync} onRetry={retryRecordSync} />
+                ) : null}
                 keyboardActive={keyboardInRecord}
                 onLeaveKeyboard={() => setKeyboardInRecord(false)}
                 onOpen={handleOpen}

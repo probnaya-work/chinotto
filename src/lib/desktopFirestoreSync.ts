@@ -357,12 +357,11 @@ function tombstoneQuery(coll: CollectionReference<DocumentData>) {
  */
 async function runFirestoreIngestBackfill(
   coll: CollectionReference<DocumentData>,
-  onIngested: () => void,
   shouldAbort: () => boolean,
   onSessionAccessLost?: () => void
-): Promise<void> {
+): Promise<boolean> {
   let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
-  let insertedTotal = 0;
+  let readFromServer = true;
 
   while (!shouldAbort()) {
     const q: Query<DocumentData> = lastDoc
@@ -382,11 +381,12 @@ async function runFirestoreIngestBackfill(
       if (isFirestoreSessionAccessLostError(e)) {
         onSessionAccessLost?.();
       }
-      return;
+      return false;
     }
     if (shouldAbort()) {
-      return;
+      return false;
     }
+    readFromServer &&= !snap.metadata.fromCache;
     if (snap.empty) {
       break;
     }
@@ -396,28 +396,19 @@ async function runFirestoreIngestBackfill(
     const { tombstonedIds, activeRows } = partitionFirestoreSnapshotDocs(docs);
     await applyRemoteTombstonesById(tombstonedIds);
     if (shouldAbort()) {
-      return;
+      return false;
     }
     const activeRowsSafe = activeRows.filter((r) => !lastTombstoneQueryDocIds.has(r.id));
     if (activeRowsSafe.length > 0) {
       try {
-        let batchChanged = false;
-        const inserted = await ingestFirestoreEntries(activeRowsSafe);
-        if (await applyRecordMetadataRows(activeRowsSafe)) batchChanged = true;
-        if (inserted > 0) {
-          batchChanged = true;
-        }
-        if (await applyIngestEntryThemes(activeRowsSafe)) {
-          batchChanged = true;
-        }
-        if (batchChanged) {
-          insertedTotal += Math.max(inserted, 1);
-        }
+        await ingestFirestoreEntries(activeRowsSafe);
+        await applyRecordMetadataRows(activeRowsSafe);
+        await applyIngestEntryThemes(activeRowsSafe);
       } catch (e) {
         if (import.meta.env.DEV) {
           console.error("[chinotto sync] ingest backfill batch failed", e);
         }
-        return;
+        return false;
       }
     }
 
@@ -426,9 +417,7 @@ async function runFirestoreIngestBackfill(
     }
   }
 
-  if (insertedTotal > 0) {
-    onIngested();
-  }
+  return readFromServer && !shouldAbort();
 }
 
 async function pullTombstonesFromServer(
@@ -747,7 +736,10 @@ export async function notifyEntryDeletedForSync(entryId: string): Promise<void> 
  * Subscribe to auth + Firestore `users/{uid}/entries` (see docs/internal/sync.md; wire contract: mobile `docs/internal/sync/sync.md`).
  * Applies remote tombstones (physical local delete) and ingests active docs.
  */
-export function startDesktopFirestoreIngest(onIngested: () => void): () => void {
+export function startDesktopFirestoreIngest(
+  onIngested: () => void,
+  onInitialIngestFinished: (readFromServer: boolean) => void,
+): () => void {
   if (!isFirebaseSyncConfigured()) {
     return () => {};
   }
@@ -757,6 +749,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
     auth = getAuth(getOrInitApp());
   } catch (e) {
     console.error("[chinotto sync] Firebase init failed; sync disabled for this session.", e);
+    onInitialIngestFinished(false);
     return () => {};
   }
 
@@ -801,6 +794,7 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
       userThemeColl = userThemesCollection(db, user.uid);
     } catch (e) {
       console.error("[chinotto sync] Firestore init failed after sign-in; ingest skipped.", e);
+      onInitialIngestFinished(false);
       return;
     }
 
@@ -811,27 +805,28 @@ export function startDesktopFirestoreIngest(onIngested: () => void): () => void 
     };
 
     void (async () => {
-      await flushSyncTombstoneOutbox();
-      await flushSyncUserThemeOutbox();
+      let readFromServer = false;
+      try {
+        await flushSyncTombstoneOutbox();
+        await flushSyncUserThemeOutbox();
+        if (!stillSignedIn()) return;
+        await pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
+          force: true,
+          onSessionAccessLost: handleIngestSessionAccessLost,
+        });
+        if (!stillSignedIn()) return;
+        readFromServer = await runFirestoreIngestBackfill(
+          coll,
+          () => !stillSignedIn(),
+          handleIngestSessionAccessLost,
+        );
+      } catch (e) {
+        console.error("[chinotto sync] initial ingest failed", e);
+      }
       if (!stillSignedIn()) {
         return;
       }
-      await pullTombstonesFromServer(coll, onIngested, stillSignedIn, {
-        force: true,
-        onSessionAccessLost: handleIngestSessionAccessLost,
-      });
-      if (!stillSignedIn()) {
-        return;
-      }
-      await runFirestoreIngestBackfill(
-        coll,
-        onIngested,
-        () => !stillSignedIn(),
-        handleIngestSessionAccessLost
-      );
-      if (!stillSignedIn()) {
-        return;
-      }
+      onInitialIngestFinished(readFromServer);
 
       tombstonePollTimer = setInterval(() => {
         void pullTombstonesFromServer(coll, onIngested, stillSignedIn, {

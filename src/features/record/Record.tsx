@@ -47,6 +47,7 @@ export interface RecordProps {
 
   /** Until the first read resolves we do not know whether the record is empty. */
   loaded: boolean;
+  syncProgress?: React.ReactNode;
 
   onOpen: (f: Fragment) => void;
   onContinue: (f: Fragment) => void;
@@ -416,7 +417,11 @@ export function Record(props: RecordProps) {
         The only instruction the product gives — and it must not flash before the first read
         resolves, or every launch says the record is empty and then fills it in.
       */}
-      {recordIsEmpty ? (
+      {props.syncProgress ? (
+        <div style={{ marginTop: "22px", paddingInlineStart: "var(--indent)" }}>
+          {props.syncProgress}
+        </div>
+      ) : recordIsEmpty ? (
         <div
           style={{
             marginTop: "22px",
