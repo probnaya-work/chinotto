@@ -1,0 +1,156 @@
+name: Windows preview
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      google_sync_beta:
+        description: Build the Windows beta with Chinotto Google Sync
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:ts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify Record exchange with linked accounts
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          CHINOTTO_SYNC_EMULATOR_TEST: '1'
+        run: |
+          $config = 'firebase.windows-qa.json'
+          @{
+            firestore = @{ rules = 'firestore.rules' }
+            emulators = @{
+              auth = @{ host = '127.0.0.1'; port = 9099 }
+              firestore = @{ host = '127.0.0.1'; port = 8080 }
+              ui = @{ enabled = $false }
+            }
+          } | ConvertTo-Json -Depth 4 | Set-Content -Path $config -Encoding utf8
+          npm exec --yes --package=firebase-tools@15.15.0 -- firebase --config $config --project demo-chinotto-sync-qa emulators:exec --only auth,firestore 'node node_modules/vitest/vitest.mjs run src/lib/recordSyncPilot.emulator.test.ts'
+      - run: cargo test --locked --no-default-features
+        working-directory: src-tauri
+      - name: Build local Windows preview
+        if: ${{ !inputs.google_sync_beta }}
+        run: npm run build:windows
+      - name: Build Windows Google Sync beta
+        if: ${{ inputs.google_sync_beta }}
+        shell: pwsh
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID }}
+          CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if ($env:VITE_FIREBASE_PROJECT_ID -ne 'chinotto' -or -not $env:VITE_FIREBASE_API_KEY) {
+            throw 'The Windows beta needs the Chinotto Firebase configuration.'
+          }
+          if (-not $env:CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID -or -not $env:CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET) {
+            throw 'The Windows beta needs its Google Desktop OAuth configuration.'
+          }
+          npm run build:windows
+      - name: Install and open the preview
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $setups = @(Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe')
+          if ($setups.Count -ne 1) { throw "Expected one NSIS setup file" }
+          $installDir = Join-Path $env:RUNNER_TEMP 'ChinottoPreview'
+          $setup = Start-Process -FilePath $setups[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "NSIS setup exited with $($setup.ExitCode)" }
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class PreviewWindow {
+            [StructLayout(LayoutKind.Sequential)]
+            public struct Rect { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, UIntPtr wparam, IntPtr lparam);
+          }
+          '@
+          $app = Start-Process -FilePath (Join-Path $installDir 'Chinotto.exe') -PassThru
+          try {
+            $database = Join-Path $env:APPDATA 'app.chinotto/chinotto.db'
+            $deadline = (Get-Date).AddSeconds(45)
+            $taskbarIcon = [IntPtr]::Zero
+            do {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Chinotto exited with $($app.ExitCode)" }
+              $window = $app.MainWindowHandle
+              if ($window -ne 0 -and $app.MainWindowTitle -eq 'Chinotto') {
+                # WM_GETICON, ICON_BIG. Wait for the main window to finish starting before capture.
+                $taskbarIcon = [PreviewWindow]::SendMessageW($window, 0x7f, [UIntPtr]::new(1), [IntPtr]::Zero)
+                if ($taskbarIcon -ne [IntPtr]::Zero -and (Test-Path -LiteralPath $database)) { break }
+              }
+            } while ((Get-Date) -lt $deadline)
+            if ($window -eq 0 -or $app.MainWindowTitle -ne 'Chinotto' -or !(Test-Path -LiteralPath $database)) {
+              throw "Chinotto did not open its main window and local database (window title: '$($app.MainWindowTitle)')"
+            }
+            if ($taskbarIcon -eq [IntPtr]::Zero) { throw 'Chinotto did not set its taskbar icon' }
+            Write-Host 'Chinotto set a large window icon for the taskbar.'
+
+            try {
+              Add-Type -AssemblyName System.Drawing
+              [void] [PreviewWindow]::SetForegroundWindow($window)
+              Start-Sleep -Seconds 3
+              $bounds = [PreviewWindow+Rect]::new()
+              if (![PreviewWindow]::GetWindowRect($window, [ref] $bounds)) {
+                throw 'Could not read the Chinotto window bounds'
+              }
+              $size = [System.Drawing.Size]::new($bounds.Right - $bounds.Left, $bounds.Bottom - $bounds.Top)
+              $bitmap = [System.Drawing.Bitmap]::new($size.Width, $size.Height)
+              $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+              try {
+                $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $size)
+                $bitmap.Save((Join-Path $env:RUNNER_TEMP 'Chinotto-Windows.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+              } finally {
+                $graphics.Dispose()
+                $bitmap.Dispose()
+              }
+            } catch {
+              Write-Warning "Could not capture preview: $_"
+            }
+          } finally {
+            $app.Refresh()
+            if (!$app.HasExited) {
+              if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000)) { $app.Kill() }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.google_sync_beta && 'chinotto-windows-x64-google-sync-beta' || 'chinotto-windows-x64-preview' }}
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chinotto-windows-screenshot
+          path: ${{ runner.temp }}/Chinotto-Windows.png
+          if-no-files-found: warn

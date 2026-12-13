@@ -828,7 +828,11 @@ impl Db {
                                 output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
                             }
                         }
-                        let complete = File::open(&destination).map_err(|e| e.to_string())?;
+                        // Windows requires a writable handle to flush the installed audio.
+                        let complete = File::options()
+                            .write(true)
+                            .open(&destination)
+                            .map_err(|e| e.to_string())?;
                         if complete.metadata().map_err(|e| e.to_string())?.len()
                             != m.audio.as_ref().unwrap().1
                         {

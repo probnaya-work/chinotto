@@ -7,6 +7,7 @@ export async function publishRecordMetadata(
 ): Promise<'sent' | 'removed'> {
   const ref = doc(db, 'users', uid, 'entries', id);
   return runTransaction(db, async (transaction) => {
+    if (!sessionIsCurrent()) throw new Error('Sync session changed');
     const remote = await transaction.get(ref);
     if (!sessionIsCurrent()) throw new Error('Sync session changed');
     const data = remote.data();

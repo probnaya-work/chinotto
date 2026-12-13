@@ -26,6 +26,15 @@ function props(overrides: Partial<SyncProps> = {}): SyncProps {
 }
 
 describe("Sync", () => {
+  it("explains a device removal and lets the user sign out", () => {
+    const onStopSyncing = vi.fn();
+    render(<Sync {...props({ state: "revoked", onStopSyncing })} />);
+
+    expect(screen.getByText("this device was removed.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /sign out on/ }));
+    expect(onStopSyncing).toHaveBeenCalledOnce();
+  });
+
   it("lets Continue with Apple work on the first click", () => {
     const onContinueWithApple = vi.fn();
     render(<Sync {...props({ onContinueWithApple })} />);
@@ -58,6 +67,42 @@ describe("Sync", () => {
 
     expect(screen.getByText(/The network went away/)).toBeInTheDocument();
     expect(screen.queryByText(/sign-in expired/i)).not.toBeInTheDocument();
+  });
+
+  it("offers Google sign-in in a build without Apple sign-in", () => {
+    const onContinueWithGoogle = vi.fn();
+    render(<Sync {...props({ onContinueWithApple: undefined, onContinueWithGoogle })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "continue with Google" }));
+    expect(onContinueWithGoogle).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "continue with apple" })).toBeNull();
+  });
+
+  it("shows the incoming Record until it is ready and offers a retry after failure", () => {
+    const onRetryRecordSync = vi.fn();
+    const { rerender } = render(<Sync {...props({ state: "on", recordSync: "loading", onRetryRecordSync })} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("loading your record…");
+    expect(screen.getByRole("status")).toHaveTextContent("you can keep writing.");
+    expect(screen.queryByText("devices on this record")).toBeNull();
+    rerender(<Sync {...props({ state: "on", offline: true, recordSync: "offline", onRetryRecordSync })} />);
+    expect(screen.getByRole("status")).toHaveTextContent("waiting for a connection.");
+    rerender(<Sync {...props({ state: "on", recordSync: "failed", onRetryRecordSync })} />);
+    expect(screen.getByRole("status")).toHaveTextContent("couldn’t load your record.");
+    fireEvent.click(screen.getByRole("button", { name: "try again" }));
+    expect(onRetryRecordSync).toHaveBeenCalledOnce();
+
+    rerender(<Sync {...props({ state: "on", onRetryRecordSync })} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("retries linking, rather than opening a new Firebase session, after a link error", () => {
+    const onLinkGoogle = vi.fn();
+    render(<Sync {...props({ state: "error", onLinkGoogle })} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "try linking Google again" }));
+    expect(onLinkGoogle).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "try apple sign-in again" })).toBeNull();
   });
 });
 

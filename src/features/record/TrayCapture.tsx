@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import * as api from "@/lib/recordApi";
+import * as api from "../../lib/recordApi";
 import { useRecordPrivacy, recordCanRead } from "@/lib/recordPrivacy";
 import { isFirebaseSyncConfigured } from "@/lib/firebaseConfig";
 import { applyAppearance, readAppearance, readLiftContrast } from "@/lib/appearance";

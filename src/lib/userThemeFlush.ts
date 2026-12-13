@@ -3,6 +3,7 @@ import { getAuth } from "firebase/auth";
 import { deleteField, doc, initializeFirestore, memoryLocalCache, serverTimestamp, setDoc } from "firebase/firestore";
 
 import { getFirebaseWebOptions, isFirebaseSyncConfigured } from "./firebaseConfig";
+import { canSyncOnDesktopDevice } from "./syncDevices";
 import {
   clearUserThemeIngestSuppression,
   listSyncUserThemeOutbox,
@@ -23,17 +24,13 @@ function getOrInitFirestore() {
 }
 
 async function firebasePushUserThemeUpsert(
+  uid: string,
   themeId: string,
   label: string,
   sortOrder: number
 ): Promise<void> {
-  const auth = getAuth(getOrInitApp());
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
-    throw new Error("Firebase Auth has no user");
-  }
   const db = getOrInitFirestore();
-  const ref = doc(db, "users", user.uid, "user_themes", themeId);
+  const ref = doc(db, "users", uid, "user_themes", themeId);
   await setDoc(
     ref,
     {
@@ -46,14 +43,9 @@ async function firebasePushUserThemeUpsert(
   );
 }
 
-async function firebaseApplyUserThemeTombstone(themeId: string): Promise<void> {
-  const auth = getAuth(getOrInitApp());
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
-    throw new Error("Firebase Auth has no user");
-  }
+async function firebaseApplyUserThemeTombstone(uid: string, themeId: string): Promise<void> {
   const db = getOrInitFirestore();
-  const ref = doc(db, "users", user.uid, "user_themes", themeId);
+  const ref = doc(db, "users", uid, "user_themes", themeId);
   await setDoc(ref, { deletedAt: serverTimestamp() }, { merge: true });
 }
 
@@ -64,21 +56,22 @@ export async function flushSyncUserThemeOutbox(): Promise<void> {
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
+  if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
     return;
   }
   const rows = await listSyncUserThemeOutbox();
   for (const row of rows) {
+    if (!canSyncOnDesktopDevice(user.uid)) return;
     try {
       if (row.op === "tombstone") {
-        await firebaseApplyUserThemeTombstone(row.themeId);
+        await firebaseApplyUserThemeTombstone(user.uid, row.themeId);
       } else {
         const label = row.label?.trim() ?? "";
         if (!label || row.sortOrder == null) {
           await removeSyncUserThemeOutbox(row.themeId);
           continue;
         }
-        await firebasePushUserThemeUpsert(row.themeId, label, row.sortOrder);
+        await firebasePushUserThemeUpsert(user.uid, row.themeId, label, row.sortOrder);
       }
       await removeSyncUserThemeOutbox(row.themeId);
       await clearUserThemeIngestSuppression(row.themeId);

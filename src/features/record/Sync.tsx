@@ -10,15 +10,17 @@
  * answer, so both wordings are kept and neither is discarded.
  */
 
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import QRCode from "react-qr-code";
 import { metaStyle } from "../../design/tiers";
 import { clockLabel, dayLabel } from "./format";
 import type { SyncDevice } from "../../lib/syncDevices";
 import type { WordingConflict } from "../../lib/recordApi";
+import { DESKTOP_DEVICE } from "../../lib/desktopPlatform";
+import { RecordSyncProgress, SyncPulse, type RecordSyncState } from "./RecordSyncProgress";
 import { Verb } from "./Verb";
 
-export type SyncState = "off" | "connecting" | "on" | "error";
+export type SyncState = "off" | "connecting" | "checking" | "revoked" | "on" | "error";
 
 export interface SyncProps {
   state: SyncState;
@@ -26,6 +28,8 @@ export interface SyncProps {
   /** How many local moments have not reached the other devices yet. */
   pending: number;
   failed?: number;
+  recordSync?: RecordSyncState | null;
+  onRetryRecordSync?: () => void;
   /** Null while there is nothing truthful to list. */
   devices: SyncDevice[] | null;
   conflicts: WordingConflict[];
@@ -34,7 +38,10 @@ export interface SyncProps {
   /** Whether the person has confirmed that the phone already has the record. */
   phoneReady: boolean;
   onAlreadyDone: () => void;
-  onContinueWithApple: () => void;
+  onContinueWithApple?: () => void;
+  onContinueWithGoogle?: () => void;
+  onLinkGoogle?: () => void;
+  googleLinked?: boolean;
   onCancelSignIn: () => void;
   qrUrl: string;
 
@@ -49,6 +56,14 @@ export interface SyncProps {
   onLeave: () => void;
 }
 
+const signInButton: CSSProperties = {
+  height: 44,
+  padding: "0 20px",
+  display: "inline-flex",
+  alignItems: "center",
+  fontSize: "var(--size-utility-2)",
+};
+
 export function Sync(props: SyncProps) {
   const [confirm, setConfirm] = useState<{ kind: "device"; id: string } | { kind: "stop" } | null>(
     null,
@@ -56,6 +71,7 @@ export function Sync(props: SyncProps) {
 
   const pendingPhrase =
     props.pending === 1 ? "1 moment is" : `${props.pending} moments are`;
+  const recordLoading = props.state === "on" && props.recordSync === "loading" && props.onRetryRecordSync;
 
   return (
     <div>
@@ -80,11 +96,8 @@ export function Sync(props: SyncProps) {
       >
         {props.state === "off" ? (
           <>
-            <Head>the record can follow you to your phone.</Head>
-            <Secondary>
-              local by default. sync is optional, and never in the way of leaving a fragment.
-            </Secondary>
-            <div style={{ display: "flex", gap: "36px", alignItems: "flex-start", marginTop: "6px" }}>
+            <Head>take your record with you.</Head>
+            {props.onContinueWithApple ? <div style={{ display: "flex", gap: "36px", alignItems: "flex-start", marginTop: "6px" }}>
               <QrTile url={props.qrUrl} />
               <div
                 style={{
@@ -109,19 +122,7 @@ export function Sync(props: SyncProps) {
                 <div
                   style={{ display: "flex", gap: "22px", alignItems: "center", marginTop: "6px" }}
                 >
-                  <Verb
-                    filled
-                    onClick={props.onContinueWithApple}
-                    style={{
-                      height: 44,
-                      padding: "0 20px",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      fontSize: "var(--size-utility-2)",
-                      cursor: "pointer",
-                      transition: "all .25s",
-                    }}
-                  >
+                  <Verb filled onClick={props.onContinueWithApple} style={signInButton}>
                     continue with apple
                   </Verb>
                   {!props.phoneReady ? (
@@ -129,48 +130,60 @@ export function Sync(props: SyncProps) {
                   ) : null}
                 </div>
               </div>
-            </div>
+            </div> : null}
+            {props.onContinueWithGoogle ? (
+              <>
+                <Secondary>
+                  use the Google account linked to your Record. if you sync with Apple,
+                  link Google in Sync on your iPhone or Mac first.
+                </Secondary>
+                <div>
+                  <Verb filled onClick={props.onContinueWithGoogle} style={signInButton}>
+                    continue with Google
+                  </Verb>
+                </div>
+              </>
+            ) : null}
+            {!props.onContinueWithApple && !props.onContinueWithGoogle ? (
+              <Secondary>cloud sync is unavailable in this build.</Secondary>
+            ) : null}
+          </>
+        ) : null}
+
+        {props.state === "checking" || props.state === "revoked" ? (
+          <>
+            <Head>{props.state === "revoked" ? "this device was removed." : "waiting to verify this device."}</Head>
+            <Secondary>your Record stays on {DESKTOP_DEVICE}. You can still capture and find.</Secondary>
+            <Verb quiet onClick={props.onStopSyncing}>sign out on {DESKTOP_DEVICE}</Verb>
           </>
         ) : null}
 
         {props.state === "connecting" ? (
           <>
             <div style={{ display: "flex", alignItems: "center", gap: "22px" }}>
-              <span
-                aria-hidden="true"
-                style={{ display: "flex", alignItems: "center", gap: "3px", height: "24px" }}
-              >
-                {["0.9s", "1.1s", "0.7s"].map((d) => (
-                  <span
-                    key={d}
-                    className="chinotto-rec-bar"
-                    style={{
-                      display: "inline-block",
-                      width: "3px",
-                      height: "24px",
-                      background: "var(--live)",
-                      animation: `chinotto-rec ${d} ease-in-out infinite`,
-                    }}
-                  />
-                ))}
-              </span>
-              <Head>connecting this mac…</Head>
+              <SyncPulse />
+              <Head>connecting {DESKTOP_DEVICE}…</Head>
             </div>
-            <Secondary>the phone already has the record. the mac is checking in.</Secondary>
+            <Secondary>finish signing in to sync the record.</Secondary>
             <div>
               <Verb quiet onClick={props.onCancelSignIn}>cancel and try again</Verb>
             </div>
           </>
         ) : null}
 
-        {props.state === "on" ? (
+        {recordLoading ? <RecordSyncProgress state="loading" onRetry={recordLoading} prominent /> : null}
+
+        {props.state === "on" && !recordLoading ? (
           <>
-            <Head>{props.offline ? "sync is on. the mac is offline." : "sync is on."}</Head>
-            <Secondary>
-              {props.offline
-                ? "everything you leave still lands here first."
-                : "new moments go across in the background. nothing here waits on it."}
-            </Secondary>
+            {props.recordSync && props.onRetryRecordSync ? (
+              <RecordSyncProgress state={props.recordSync} onRetry={props.onRetryRecordSync} prominent />
+            ) : (
+              <Head>{props.offline ? `sync is on. ${DESKTOP_DEVICE} is offline.` : "sync is on."}</Head>
+            )}
+            {props.googleLinked ? <Secondary>Google linked.</Secondary> : null}
+            {props.onLinkGoogle ? (
+              <div><Verb onClick={props.onLinkGoogle}>link Google</Verb></div>
+            ) : null}
 
             {(props.failed ?? 0) > 0 ? (
               <Secondary>some history or links could not be sent · kept here; sync will retry.</Secondary>
@@ -185,8 +198,7 @@ export function Sync(props: SyncProps) {
                   paddingLeft: "18px",
                 }}
               >
-                offline · {pendingPhrase} waiting here. they go the moment the mac is back
-                online; nothing needs you.
+                {pendingPhrase} waiting to sync.
               </div>
             ) : null}
 
@@ -211,10 +223,7 @@ export function Sync(props: SyncProps) {
               </div>
 
               {props.devices === null ? (
-                <Secondary>
-                  the device list has not arrived yet. nothing is wrong; it comes with the
-                  next check-in.
-                </Secondary>
+                <Secondary>waiting for the device list.</Secondary>
               ) : (
                 props.devices.map((d) => (
                   <div key={d.id}>
@@ -229,7 +238,7 @@ export function Sync(props: SyncProps) {
                           alignSelf: "center",
                         }}
                       />
-                      <span style={{ flex: 1 }}>{d.isThisDevice ? "this mac" : d.name}</span>
+                      <span style={{ flex: 1 }}>{d.isThisDevice ? DESKTOP_DEVICE : d.name}</span>
                       <span style={metaStyle("var(--size-meta-lg)")}>
                         {lastSeen(d, props.offline, props.now)}
                       </span>
@@ -242,7 +251,7 @@ export function Sync(props: SyncProps) {
 
                     {confirm?.kind === "device" && confirm.id === d.id ? (
                       <InPlace>
-                        remove {d.name} from this record? what is already on the phone stays
+                        remove {d.name} from this record? what is already on that device stays
                         there; it just stops receiving.{" "}
                         <Verb
                           quiet
@@ -268,18 +277,17 @@ export function Sync(props: SyncProps) {
                     fontVariationSettings: "'wdth' 92",
                   }}
                 >
-                  no other device · open chinotto on a phone and point it at
-                  getchinotto.app/sync
+                  no other device yet.
                 </div>
               ) : null}
             </div>
 
             <div style={{ marginTop: "10px", ...metaStyle("var(--size-meta-lg)") }}>
-              <Verb quiet onClick={() => setConfirm({ kind: "stop" })}>stop syncing on this mac</Verb>
+              <Verb quiet onClick={() => setConfirm({ kind: "stop" })}>stop syncing on {DESKTOP_DEVICE}</Verb>
             </div>
             {confirm?.kind === "stop" ? (
               <InPlace indent={false}>
-                stop syncing on this mac? the record stays here in full — it just stops
+                stop syncing on {DESKTOP_DEVICE}? the record stays here in full — it just stops
                 travelling.{" "}
                 <Verb
                   quiet
@@ -309,24 +317,25 @@ export function Sync(props: SyncProps) {
                 color: "var(--ink-near)",
               }}
             >
-              {props.errorMessage ?? "apple sign-in did not finish."} nothing was lost —{" "}
-              {pendingPhrase} waiting here, and the phone kept going.
+              {props.errorMessage ?? "sign-in did not finish."} {pendingPhrase} waiting here.
             </div>
-            <div style={{ display: "flex", gap: "22px", alignItems: "center" }}>
-              <Verb
-                filled
-                onClick={props.onContinueWithApple}
-                style={{
-                  height: 44,
-                  padding: "0 20px",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  fontSize: "var(--size-utility-2)",
-                }}
-              >
-                try apple sign-in again
-              </Verb>
-              <Verb quiet onClick={props.onStopSyncing}>or stop syncing on this mac</Verb>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "22px", alignItems: "center" }}>
+              {props.onContinueWithApple && !props.onLinkGoogle ? (
+                <Verb filled onClick={props.onContinueWithApple} style={signInButton}>
+                  try apple sign-in again
+                </Verb>
+              ) : null}
+              {props.onContinueWithGoogle ? (
+                <Verb filled onClick={props.onContinueWithGoogle} style={signInButton}>
+                  try Google sign-in again
+                </Verb>
+              ) : null}
+              {props.onLinkGoogle ? (
+                <Verb filled onClick={props.onLinkGoogle} style={signInButton}>
+                  try linking Google again
+                </Verb>
+              ) : null}
+              <Verb quiet onClick={props.onStopSyncing}>stop syncing on {DESKTOP_DEVICE}</Verb>
             </div>
           </>
         ) : null}
@@ -336,7 +345,7 @@ export function Sync(props: SyncProps) {
           places while the devices were apart, both are here, and only the person can say
           which one the record should read.
         */}
-        {props.conflicts.length > 0 && props.state === "on" ? (
+        {props.conflicts.length > 0 && props.state === "on" && !recordLoading ? (
           <div
             style={{
               marginTop: "10px",
@@ -360,8 +369,8 @@ export function Sync(props: SyncProps) {
             </div>
             <Secondary>
               you corrected the same moment on both devices while they were apart. both
-              wordings are here; neither was thrown away. the record shows the one from this
-              mac until you say otherwise.
+              wordings are here; neither was thrown away. the record shows the one from{" "}
+              {DESKTOP_DEVICE} until you say otherwise.
             </Secondary>
 
             {props.conflicts.map((c) => (
@@ -371,8 +380,8 @@ export function Sync(props: SyncProps) {
               >
                 {(
                   [
-                    ["local", "on this mac", c.localText],
-                    ["remote", "on your phone", c.remoteText],
+                    ["local", `on ${DESKTOP_DEVICE}`, c.localText],
+                    ["remote", "on another device", c.remoteText],
                   ] as const
                 ).map(([which, where, text]) => {
                   const shown = c.shows === which;
@@ -429,12 +438,6 @@ export function Sync(props: SyncProps) {
           </div>
         ) : null}
 
-        <div style={{ marginTop: "18px", ...metaStyle(), color: "var(--ink-functional)" }}>
-          the whole record is on every device. a correction in two places at once is not a
-          problem to solve — both wordings are kept and you choose which one shows. removing
-          a moment on one device removes it everywhere, with the same eight seconds to bring
-          it back.
-        </div>
       </div>
     </div>
   );

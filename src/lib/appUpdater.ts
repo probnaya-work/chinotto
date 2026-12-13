@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { IS_MAC_APP_STORE } from "@/lib/distribution";
+import { IS_WINDOWS } from "@/lib/desktopPlatform";
 
 export type AppUpdaterPhase =
   | "idle"
@@ -21,7 +22,7 @@ export function useAppUpdater() {
   const updateRef = useRef<Update | null>(null);
 
   useEffect(() => {
-    if (!import.meta.env.PROD || IS_MAC_APP_STORE) {
+    if (!import.meta.env.PROD || IS_MAC_APP_STORE || IS_WINDOWS) {
       return;
     }
 
@@ -55,7 +56,7 @@ export function useAppUpdater() {
   }, []);
 
   const download = useCallback(async () => {
-    if (IS_MAC_APP_STORE) {
+    if (IS_MAC_APP_STORE || IS_WINDOWS) {
       return;
     }
     const update = updateRef.current;
@@ -73,7 +74,7 @@ export function useAppUpdater() {
   }, []);
 
   const installAndRestart = useCallback(async () => {
-    if (IS_MAC_APP_STORE) {
+    if (IS_MAC_APP_STORE || IS_WINDOWS) {
       return;
     }
     const update = updateRef.current;

@@ -46,7 +46,7 @@ vi.mock("@/lib/appearance", () => ({
   readLiftContrast: () => false,
 }));
 
-vi.mock("@/lib/recordApi", () => ({
+vi.mock("../../lib/recordApi", () => ({
   captureFragment: vi.fn(),
   continueFragment: vi.fn(),
   linkContinuation: vi.fn(() => Promise.resolve()),
@@ -64,11 +64,7 @@ vi.mock("@/lib/recordApi", () => ({
   discardVoiceRecording: vi.fn(() => Promise.resolve()),
 }));
 
-// The hook the panel shares with the edge reaches for the api through its own relative
-// specifier, so both spellings have to resolve to the one mock.
-vi.mock("../../lib/recordApi", async () => await import("@/lib/recordApi"));
-
-import * as api from "@/lib/recordApi";
+import * as api from "../../lib/recordApi";
 import { TrayCapture } from "./TrayCapture";
 import { applyAppearance } from "@/lib/appearance";
 

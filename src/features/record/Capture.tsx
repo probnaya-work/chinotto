@@ -167,9 +167,9 @@ export function Capture({
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     // Hold space on an empty field to speak. `repeat` guards the key's own auto-repeat,
     // which would otherwise start a new recording sixty times a second.
-    if (e.key === " " && !hasText && !e.repeat) {
+    if (e.key === " " && !hasText && !e.repeat && onStartSpeaking) {
       e.preventDefault();
-      onStartSpeaking?.();
+      onStartSpeaking();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey) {
@@ -269,7 +269,7 @@ export function Capture({
           }}
         />
 
-        {!hasText ? (
+        {!hasText && onStartSpeaking ? (
           <span
             onMouseDown={onStartSpeaking}
             onMouseUp={onReleaseSpeaking}

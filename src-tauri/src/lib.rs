@@ -1,6 +1,7 @@
 mod db;
 mod record_commands;
 mod privacy;
+mod google_oauth;
 mod record_archive;
 mod embeddings;
 mod keywords;
@@ -55,7 +56,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use rand::seq::SliceRandom;
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
 use tauri::Emitter;
 use tauri::Manager;
 
@@ -1658,6 +1661,7 @@ struct VoiceAccessResult {
 /// after the sheet closed became a junk fragment. Asking here makes that first gesture a
 /// permission gesture only and leaves no file or fragment behind.
 #[tauri::command(async)]
+#[cfg(target_os = "macos")]
 async fn prepare_voice_access(app: tauri::AppHandle) -> Result<VoiceAccessResult, String> {
     let mut prompted = false;
     let microphone = match speech::microphone_permission_state() {
@@ -1703,6 +1707,12 @@ async fn prepare_voice_access(app: tauri::AppHandle) -> Result<VoiceAccessResult
     })
 }
 
+#[tauri::command(async)]
+#[cfg(not(target_os = "macos"))]
+async fn prepare_voice_access() -> Result<VoiceAccessResult, String> {
+    Err("Voice capture is available on macOS only.".into())
+}
+
 /// Where recordings live. Beside the record, because they are part of it.
 fn audio_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -1738,6 +1748,7 @@ pub struct OrphanedRecording {
 /// buffer is the last moment audio arrived. Checked against the two that were found: 31 s
 /// and 47 s of wall clock against 30.2 s and 47.3 s of audio.
 #[tauri::command(async)]
+#[cfg(target_os = "macos")]
 fn orphaned_recordings(
     app: tauri::AppHandle,
     db: tauri::State<Db>,
@@ -1760,14 +1771,10 @@ fn orphaned_recordings(
         // A file that cannot be opened is left alone rather than adopted with a guessed
         // length: a recording's duration is a fact about it, and inventing one would put
         // something into the Record that the Record cannot show.
-        #[cfg(target_os = "macos")]
         let duration_ms = match speech::duration_ms_of(&path) {
             Some(ms) => ms,
             None => continue,
         };
-        #[cfg(not(target_os = "macos"))]
-        let duration_ms = continue;
-
         let modified = entry
             .metadata()
             .and_then(|m| m.modified())
@@ -1782,6 +1789,12 @@ fn orphaned_recordings(
     // Oldest first, so adopting them lands them in the record in the order they happened.
     found.sort_by(|a, b| a.ended_at.cmp(&b.ended_at));
     Ok(found)
+}
+
+#[tauri::command(async)]
+#[cfg(not(target_os = "macos"))]
+fn orphaned_recordings() -> Result<Vec<OrphanedRecording>, String> {
+    Ok(Vec::new())
 }
 
 /// Hold to speak. Records to a file and transcribes it if it can.
@@ -1958,9 +1971,35 @@ fn set_app_icon(app: tauri::AppHandle, png_base64: String) -> Result<(), String>
         let window = app
             .get_webview_window("main")
             .ok_or("main window not found")?;
+        let icon = tauri::image::Image::from_bytes(&bytes).map_err(|e| e.to_string())?;
         window
-            .set_icon(tauri::Icon::Raw(bytes))
+            .set_icon(icon)
             .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn set_windows_taskbar_icon(window: &tauri::WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, WM_SETICON};
+
+    // tauri-build embeds icons/icon.ico under the Windows application icon resource ID.
+    const APP_ICON_RESOURCE: usize = 32512;
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    // SAFETY: A null module name selects the process executable. The resource ID is
+    // encoded as a Win32 integer resource. LoadIconW returns a shared handle that the
+    // system retains, and hwnd belongs to the live Tauri window on this GUI thread.
+    unsafe {
+        let module = GetModuleHandleW(std::ptr::null());
+        if module.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let icon = LoadIconW(module, APP_ICON_RESOURCE as *const u16);
+        if icon.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, icon as isize);
     }
     Ok(())
 }
@@ -2011,7 +2050,11 @@ pub fn run() {
     use tauri::Manager;
     use tauri_plugin_global_shortcut::{Shortcut, ShortcutState};
 
-    let voice_hold_id = Shortcut::from_str(VOICE_HOLD).ok().map(|s| s.id());
+    let voice_hold_id = if cfg!(target_os = "windows") {
+        None
+    } else {
+        Shortcut::from_str(VOICE_HOLD).ok().map(|s| s.id())
+    };
     let capture_shortcut_id = Shortcut::from_str(CAPTURE_SHORTCUT).ok().map(|s| s.id());
 
     let voice_handler =
@@ -2049,23 +2092,26 @@ pub fn run() {
             }
         };
 
-    let shortcuts: Vec<&str> = vec![CAPTURE_SHORTCUT, VOICE_HOLD];
-    let plugin_builder = tauri_plugin_global_shortcut::Builder::new()
-        .with_shortcuts(shortcuts)
-        .expect("shortcuts")
-        .with_handler(voice_handler)
-        .build();
+    let plugin_builder = tauri_plugin_global_shortcut::Builder::new().with_handler(voice_handler);
+    let plugin_builder = if cfg!(target_os = "windows") {
+        plugin_builder
+    } else {
+        plugin_builder
+            .with_shortcuts([CAPTURE_SHORTCUT, VOICE_HOLD])
+            .expect("shortcuts")
+    };
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        .manage(google_oauth::GoogleOAuthState::default());
     #[cfg(feature = "direct-distribution")]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
-    let builder = builder.plugin(plugin_builder);
+    let builder = builder.plugin(plugin_builder.build());
     #[cfg(all(target_os = "macos", feature = "mas"))]
     let builder = builder
         .menu(window_lifecycle::mas_menu)
@@ -2111,12 +2157,23 @@ pub fn run() {
                 app.manage(SpeechCommandTx(Arc::new(cmd_tx)));
                 std::thread::spawn(move || speech::run_speech_loop(cmd_rx));
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))]
             tray_capture::setup(app)?;
+            #[cfg(target_os = "windows")]
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                if let Err(error) = app.global_shortcut().register(CAPTURE_SHORTCUT) {
+                    log::warn!("Could not register the capture shortcut: {error}");
+                }
+            }
             // After in-app update (`install` + `relaunch`), macOS can restore the main window
             // minimized or behind other apps; force a visible, focused main window on startup.
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let Some(main) = app.handle().get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                if let Err(error) = set_windows_taskbar_icon(&main) {
+                    log::warn!("Could not set the Windows taskbar icon: {error}");
+                }
                 let _ = main.unminimize();
                 let _ = main.show();
                 let _ = main.set_focus();
@@ -2189,6 +2246,9 @@ pub fn run() {
             record_commands::remove_fragment,
             native_apple_sign_in,
             cancel_native_apple_sign_in,
+            google_oauth::google_oauth_available,
+            google_oauth::start_google_oauth,
+            google_oauth::cancel_google_oauth,
             oauth_dev_bridge::start_oauth_dev_bridge_listener,
             ingest_firestore_entries,
             enqueue_sync_tombstone,
@@ -2268,7 +2328,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))]
             match &event {
                 tauri::RunEvent::WindowEvent { label, event: win_evt, .. }
                     if label == "main" =>
@@ -2284,8 +2344,8 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = &event {
                 ensure_main_window_focus(app);
             }
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            drop(event);
+            #[cfg(any(target_os = "android", target_os = "ios", target_os = "windows"))]
+            let _ = (app, event);
         });
 }
 
