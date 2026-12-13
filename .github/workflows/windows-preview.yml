@@ -3,6 +3,11 @@ name: Windows preview
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      google_sync_beta:
+        description: Build the Windows beta with Chinotto Google Sync
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,7 +52,29 @@ jobs:
           npm exec --yes --package=firebase-tools@15.15.0 -- firebase --config $config --project demo-chinotto-sync-qa emulators:exec --only auth,firestore 'node node_modules/vitest/vitest.mjs run src/lib/recordSyncPilot.emulator.test.ts'
       - run: cargo test --locked --no-default-features
         working-directory: src-tauri
-      - run: npm run build:windows
+      - name: Build local Windows preview
+        if: ${{ !inputs.google_sync_beta }}
+        run: npm run build:windows
+      - name: Build Windows Google Sync beta
+        if: ${{ inputs.google_sync_beta }}
+        shell: pwsh
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID }}
+          CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if ($env:VITE_FIREBASE_PROJECT_ID -ne 'chinotto' -or -not $env:VITE_FIREBASE_API_KEY) {
+            throw 'The Windows beta needs the Chinotto Firebase configuration.'
+          }
+          if (-not $env:CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID -or -not $env:CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET) {
+            throw 'The Windows beta needs its Google Desktop OAuth configuration.'
+          }
+          npm run build:windows
       - name: Install and open the preview
         timeout-minutes: 5
         shell: pwsh
@@ -119,7 +146,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: chinotto-windows-x64-preview
+          name: ${{ inputs.google_sync_beta && 'chinotto-windows-x64-google-sync-beta' || 'chinotto-windows-x64-preview' }}
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
