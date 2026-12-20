@@ -478,9 +478,10 @@ export function RecordApp() {
 
   useEffect(() => {
     setDevices(null);
-    if (!syncUid) return;
+    setDeviceAccess(null);
+    if (locked || !syncUid) return;
     return subscribeDevices(setDevices, (state) => setDeviceAccess({ uid: syncUid, state }));
-  }, [syncUid]);
+  }, [syncUid, locked]);
 
   useEffect(() => {
     if (!syncUid || access !== "active") return;
@@ -1003,8 +1004,8 @@ export function RecordApp() {
         out.set(
           f.id,
           i === 0
-            ? `↳ first moment of a line · continued ${line.length - 1} times`
-            : `↳ moment ${i + 1} of a line · since ${MONTHS[first.getMonth()]} ${first.getFullYear()}`,
+            ? `↳ first thought in a line · continued ${line.length - 1} times`
+            : `↳ thought ${i + 1} of a line · since ${MONTHS[first.getMonth()]} ${first.getFullYear()}`,
         );
       });
       if (!stale) setLineMeta(out);
@@ -1050,6 +1051,7 @@ export function RecordApp() {
             speaking: voice.recording, speakingLocked: voice.locked, speakingSeconds: voice.seconds,
             onFinishSpeaking: voice.finish }} /> : surface === "sync" ? (
           <Sync
+            contactUid={syncUid ?? undefined}
             state={syncState}
             offline={!online}
             pending={pendingToSync}
@@ -1431,6 +1433,9 @@ export function RecordApp() {
         )}
         {focusId !== null ? (
           <FragmentFocus
+            key={focusId}
+            syncUid={access === "active" && syncUid ? syncUid : undefined}
+            onOpenSync={() => setSurface("sync")}
             id={focusId!}
             blocked={locked || surface !== null}
             corpus={fragments}

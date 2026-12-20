@@ -18,11 +18,14 @@ import type { SyncDevice } from "../../lib/syncDevices";
 import type { WordingConflict } from "../../lib/recordApi";
 import { DESKTOP_DEVICE } from "../../lib/desktopPlatform";
 import { RecordSyncProgress, SyncPulse, type RecordSyncState } from "./RecordSyncProgress";
+import { ShareThought } from "./ShareThought";
+import "./thoughtActions.css";
 import { Verb } from "./Verb";
 
 export type SyncState = "off" | "connecting" | "checking" | "revoked" | "on" | "error";
 
 export interface SyncProps {
+  contactUid?: string;
   state: SyncState;
   offline: boolean;
   /** How many local moments have not reached the other devices yet. */
@@ -65,12 +68,13 @@ const signInButton: CSSProperties = {
 };
 
 export function Sync(props: SyncProps) {
+  const [contacts, setContacts] = useState(false);
   const [confirm, setConfirm] = useState<{ kind: "device"; id: string } | { kind: "stop" } | null>(
     null,
   );
 
   const pendingPhrase =
-    props.pending === 1 ? "1 moment is" : `${props.pending} moments are`;
+    props.pending === 1 ? "1 thought is" : `${props.pending} thoughts are`;
   const recordLoading = props.state === "on" && props.recordSync === "loading" && props.onRetryRecordSync;
 
   return (
@@ -97,6 +101,7 @@ export function Sync(props: SyncProps) {
         {props.state === "off" ? (
           <>
             <Head>take your record with you.</Head>
+            <Secondary>signing in syncs words, dates, links and earlier wording. original audio stays out of sync.</Secondary>
             {props.onContinueWithApple ? <div style={{ display: "flex", gap: "36px", alignItems: "flex-start", marginTop: "6px" }}>
               <QrTile url={props.qrUrl} />
               <div
@@ -180,6 +185,11 @@ export function Sync(props: SyncProps) {
             ) : (
               <Head>{props.offline ? `sync is on. ${DESKTOP_DEVICE} is offline.` : "sync is on."}</Head>
             )}
+            {props.contactUid && <div>
+              <Verb aria-expanded={contacts} onClick={() => setContacts(!contacts)}>contacts &amp; invitations {contacts ? "−" : "+"}</Verb>
+              {contacts && <div className="thought-panel"><ShareThought key={props.contactUid} uid={props.contactUid}
+                close={() => setContacts(false)} /></div>}
+            </div>}
             {props.googleLinked ? <Secondary>Google linked.</Secondary> : null}
             {props.onLinkGoogle ? (
               <div><Verb onClick={props.onLinkGoogle}>link Google</Verb></div>
@@ -364,12 +374,11 @@ export function Sync(props: SyncProps) {
               }}
             >
               {props.conflicts.length === 1
-                ? "one moment was worded twice"
-                : `${props.conflicts.length} moments were worded twice`}
+                ? "one thought was edited on two devices"
+                : `${props.conflicts.length} thoughts were edited on two devices`}
             </div>
             <Secondary>
-              you corrected the same moment on both devices while they were apart. both
-              wordings are here; neither was thrown away. the record shows the one from{" "}
+              both versions are saved. the record shows the one from{" "}
               {DESKTOP_DEVICE} until you say otherwise.
             </Secondary>
 
@@ -430,8 +439,7 @@ export function Sync(props: SyncProps) {
                   <Verb onClick={() => props.onResolveConflict(c.fragmentId, c.shows)}>
                     that’s settled
                   </Verb>{" "}
-                  · either way the other stays under the moment as earlier wording, where you
-                  can always read it.
+                  · the other version stays in this thought’s history.
                 </div>
               </div>
             ))}

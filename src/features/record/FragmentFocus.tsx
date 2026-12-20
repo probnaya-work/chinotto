@@ -25,6 +25,8 @@ import {
   fullDateLabel,
   monthLabel,
 } from "./format";
+import { ThoughtActions, ThoughtDetail, type ThoughtPanel } from "./ThoughtActions";
+import { thoughtCredit } from "../../lib/thoughtText";
 import { Verb } from "./Verb";
 
 /** Moments kept at each end when a line folds. */
@@ -48,6 +50,8 @@ export interface FragmentFocusProps {
   heldIds: Set<string>;
   /** Open with the continuation field focused — arriving via `continue` rather than a click. */
   blocked?: boolean;
+  syncUid?: string;
+  onOpenSync?: () => void;
   startContinuing?: boolean;
   /** Open with this moment already being corrected, for ⋯ → correct. */
   startCorrecting?: boolean;
@@ -58,6 +62,8 @@ export interface FragmentFocusProps {
 export function FragmentFocus({
   id,
   blocked = false,
+  syncUid,
+  onOpenSync,
   corpus,
   materials,
   onLeave,
@@ -76,7 +82,8 @@ export function FragmentFocus({
   const [earlier, setEarlier] = useState<Map<string, string>>(() => new Map());
   const [showEarlier, setShowEarlier] = useState<Set<string>>(() => new Set());
   const [unfolded, setUnfolded] = useState(false);
-  const [hovered, setHovered] = useState<string | null>(null);
+  const [panel, setPanel] = useState<{ id: string; action: ThoughtPanel }>();
+  useEffect(() => setPanel(undefined), [id, syncUid]);
   const [correctingId, setCorrectingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [continueDraft, setContinueDraft] = useState("");
@@ -148,7 +155,8 @@ export function FragmentFocus({
    */
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (blocked || e.key !== "Escape" || !correctingId) return;
+      if (blocked || e.isComposing || e.key !== "Escape" || (!correctingId && !panel)) return;
+      setPanel(undefined);
       e.preventDefault();
       e.stopPropagation();
       setCorrectingId(null);
@@ -156,7 +164,7 @@ export function FragmentFocus({
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [correctingId, blocked]);
+  }, [correctingId, panel, blocked]);
 
   async function saveCorrection() {
     if (!correctingId) return;
@@ -240,7 +248,7 @@ export function FragmentFocus({
   const foldable = line.length > FOLD_ABOVE && !unfolded;
   const foldedMoments = foldable ? line.slice(KEEP_HEAD, line.length - KEEP_TAIL) : [];
 
-  const head = isLine ? headLine(line, now) : focused ? `a fragment · ${fullDateLabel(new Date(focused.capturedAt))}` : "";
+  const head = isLine ? headLine(line, now) : focused ? `a thought · ${fullDateLabel(new Date(focused.capturedAt))}` : "";
 
   if (blocked) return null;
 
@@ -301,7 +309,7 @@ export function FragmentFocus({
                 background: "var(--meta)",
               }}
             />
-            {foldedMoments.length} moments folded ·{" "}
+            {foldedMoments.length} thoughts folded ·{" "}
             {foldedMoments
               .map((m) => monthLabel(new Date(m.fragment.capturedAt), now, true))
               .filter((v, i, a) => a.indexOf(v) === i)
@@ -351,7 +359,7 @@ export function FragmentFocus({
                 void saveContinuation();
               }
             }}
-            placeholder="continue — a new moment, dated now"
+            placeholder="continue — a new thought, dated now"
             aria-label="Continue this line"
             spellCheck={false}
             style={{
@@ -489,15 +497,15 @@ export function FragmentFocus({
     const isCorrecting = correctingId === f.id;
     const encounter = materials?.encounters.get(f.id);
     const voice = materials?.voices.get(f.id);
-    const showVerbs = hovered === f.id && !isCorrecting;
+    const active = panel?.id === f.id ? panel.action : undefined;
+    const credit = thoughtCredit(f);
     const previous = earlier.get(f.id);
     const at = new Date(f.capturedAt);
 
     return (
       <div
         key={f.id}
-        onMouseEnter={() => setHovered(f.id)}
-        onMouseLeave={() => setHovered((h) => (h === f.id ? null : h))}
+        className={!isFocused && !active ? "line-neighbour" : undefined}
         style={{ position: "relative" }}
       >
         <span
@@ -513,10 +521,10 @@ export function FragmentFocus({
           }}
         />
 
-        <div style={{ ...metaStyle(), marginBottom: "6px", display: "flex", gap: "14px" }}>
+        <div style={{ ...metaStyle(), marginBottom: "6px", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 14px" }}>
           <span>
             {dayLabel(at, now) === "today" ? "today" : fullDateLabel(at)} · {clockLabel(at)} ·{" "}
-            {sourceOf(f, Boolean(voice), Boolean(encounter))}
+            {credit ? <i style={{ color: "var(--live)" }}>{credit}</i> : sourceOf(f, Boolean(voice), Boolean(encounter))}
             {voice && f.correctionCount > 0
               ? /*
                   Only a transcript says this, and it is not decoration: a transcript is a
@@ -545,16 +553,8 @@ export function FragmentFocus({
             </Verb>
           ) : null}
 
-          {showVerbs ? (
-            <span
-              style={{
-                marginLeft: "auto",
-                display: "flex",
-                gap: "16px",
-                color: "var(--agency)",
-                fontWeight: "var(--agency-weight)",
-              }}
-            >
+          {!isCorrecting ? (
+            <ThoughtActions active={active} toggle={action => setPanel(action ? { id: f.id, action } : undefined)}>
               <Verb
                 onClick={() => {
                   setCorrectingId(f.id);
@@ -582,7 +582,7 @@ export function FragmentFocus({
               >
                 remove
               </Verb>
-            </span>
+            </ThoughtActions>
           ) : null}
         </div>
 
@@ -622,7 +622,7 @@ export function FragmentFocus({
               <span>
                 {voice
                   ? "corrects the transcript only — the recording and its date are untouched"
-                  : "changes the wording only — the moment keeps its date and the earlier wording"}
+                  : "edit this thought. its date and earlier wording are kept."}
               </span>
               <Verb
                 onClick={() => void saveCorrection()}
@@ -740,6 +740,16 @@ export function FragmentFocus({
               </div>
             ) : null}
 
+            {active && <ThoughtDetail key={syncUid ?? "offline"} fragment={f} encounter={encounter}
+              active={active} uid={syncUid} openSync={onOpenSync} close={() => setPanel(undefined)}
+              save={async body => {
+                await api.continueFragment(f.id, body, "typed", "ai-reply");
+                setPanel(undefined);
+                setUnfolded(true);
+                onChanged();
+                await load();
+              }} />}
+
             {previous && showEarlier.has(f.id) ? (
               <div
                 style={{
@@ -761,12 +771,12 @@ export function FragmentFocus({
   }
 }
 
-/** "a line · 7 moments · 2019 → today" */
+/** "a line · 7 thoughts · 2019 → today" */
 function headLine(line: LineMoment[], now: Date): string {
   const first = new Date(line[0].fragment.capturedAt);
   const last = new Date(line[line.length - 1].fragment.capturedAt);
   const end = dayLabel(last, now) === "today" ? "today" : last.getFullYear();
-  return `a line · ${line.length} moments · ${first.getFullYear()} → ${end}`;
+  return `a line · ${line.length} thoughts · ${first.getFullYear()} → ${end}`;
 }
 
 /**

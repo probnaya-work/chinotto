@@ -31,7 +31,7 @@ export interface VerbProps {
    */
   quiet?: boolean;
   /**
-   * Ambient: not a verb, but clickable — `no`, a year label, `↳ first moment of a line`.
+   * Ambient: not a verb, but clickable — `no`, a year label, `↳ first thought in a line`.
    *
    * It rests at whatever tone surrounds it and takes agency's colour and weight only under
    * the pointer, then stops being a verb again. Still a `<button>`, because it is still
@@ -50,6 +50,7 @@ export interface VerbProps {
   tone?: string;
   style?: CSSProperties;
   "aria-label"?: string;
+  "aria-expanded"?: boolean;
   disabled?: boolean;
 }
 
