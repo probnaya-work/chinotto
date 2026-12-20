@@ -82,10 +82,48 @@ jobs:
             throw 'The Windows beta needs its Google Desktop OAuth configuration.'
           }
           npm run build:windows
-      - name: Install and open the preview
+      - name: Verify upgrade from Windows Beta 1
         timeout-minutes: 5
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $installDir = Join-Path $env:RUNNER_TEMP 'ChinottoPreview'
+          $database = Join-Path $env:APPDATA 'app.chinotto/chinotto.db'
+          $baseline = Join-Path $env:RUNNER_TEMP 'record-before.json'
+          $old = Join-Path $env:RUNNER_TEMP 'ChinottoBeta1.exe'
+          if (Test-Path $database) { throw 'Expected an empty Windows profile' }
+          Invoke-WebRequest -Uri 'https://github.com/probnaya-work/chinotto/releases/download/windows-beta-3.1.2.1/Chinotto_3.1.2_Windows_x64_Beta_1_Setup.exe' -OutFile $old
+          if ((Get-FileHash $old).Hash -ne '7c48a2f85addda34248df1872fc18ef5ac23bb7e5c9db773fbd0592f2770c73e') { throw 'Wrong Beta 1 hash' }
+          $install = Start-Process $old -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw 'Beta 1 installation failed' }
+          function Test-RecordLaunch([string]$version) {
+            $exe = Join-Path $installDir 'Chinotto.exe'
+            if (!(Get-Item $exe).VersionInfo.FileVersion.StartsWith($version)) { throw "Expected $version" }
+            $proc = Start-Process $exe -PassThru
+            try {
+              $end = (Get-Date).AddSeconds(50)
+              while (!$proc.HasExited -and (Get-Date) -lt $end) {
+                $proc.Refresh()
+                if ($proc.MainWindowHandle -ne 0 -and (Test-Path $database)) { break }
+                Start-Sleep -Milliseconds 400
+              }
+              Start-Sleep -Seconds 4
+              $proc.Refresh()
+              if ($proc.HasExited -or !$proc.MainWindowHandle -or !(Test-Path $database)) { throw "Startup failed for $version" }
+              Write-Host "Launched $version"
+            } finally {
+              if (!$proc.HasExited) {
+                if (!$proc.CloseMainWindow() -or !$proc.WaitForExit(5000)) { $proc.Kill() }
+                $proc.WaitForExit()
+              }
+            }
+          }
+          Test-RecordLaunch '3.1.2'
+          python scripts/check-record-upgrade.py seed $database $baseline
+          if ($LASTEXITCODE) { throw 'Could not seed previous Record' }
+          Test-RecordLaunch '3.1.2'
+          python scripts/check-record-upgrade.py verify $database $baseline
+          if ($LASTEXITCODE) { throw 'Beta 1 baseline mismatch' }
           $setups = @(Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe')
           if ($setups.Count -ne 1) { throw "Expected one NSIS setup file" }
           $installDir = Join-Path $env:RUNNER_TEMP 'ChinottoPreview'
@@ -151,6 +189,12 @@ jobs:
               if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000)) { $app.Kill() }
             }
           }
+          $app.WaitForExit()
+          python scripts/check-record-upgrade.py verify $database $baseline
+          if ($LASTEXITCODE) { throw 'Upgrade mismatch' }
+          Test-RecordLaunch '3.2.0'
+          python scripts/check-record-upgrade.py verify $database $baseline
+          if ($LASTEXITCODE) { throw 'Restart mismatch' }
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.candidate_certificate }}
         with:
