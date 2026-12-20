@@ -28,6 +28,8 @@ export interface VoiceState {
   locked: boolean;
   /** Seconds elapsed, for the meter at capture size. */
   seconds: number;
+  /** The recogniser's current reading of this recording. */
+  transcript: string;
   /** A sentence the edge has to say, once. */
   notice: "ask" | "ready" | "denied" | "failed" | null;
 }
@@ -72,6 +74,7 @@ export function useVoice(onCaptured: () => void, options: VoiceOptions = {}) {
   const [recording, setRecording] = useState(false);
   const [locked, setLocked] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [transcript, setTranscript] = useState("");
   const [notice, setNotice] = useState<VoiceState["notice"]>(null);
   const startedAt = useRef(0);
   const inflight = useRef(false);
@@ -123,15 +126,20 @@ export function useVoice(onCaptured: () => void, options: VoiceOptions = {}) {
     startedAt.current = Date.now();
     setRecording(true);
     setSeconds(0);
+    setTranscript("");
     setNotice(null);
     tick.current = setInterval(
       () => setSeconds((Date.now() - startedAt.current) / 1000),
       100,
     );
 
+    let receivingTranscript = true;
     void api
-      .recordVoice()
+      .recordVoice(undefined, (text) => {
+        if (receivingTranscript && !dropped.current) setTranscript(text);
+      })
       .then(async (capture) => {
+        receivingTranscript = false;
         if (dropped.current) {
           // `esc` is final. Renaming/removing on the native side also keeps this file out of
           // orphan recovery if deletion itself is interrupted.
@@ -191,12 +199,14 @@ export function useVoice(onCaptured: () => void, options: VoiceOptions = {}) {
         }
       })
       .finally(() => {
+        receivingTranscript = false;
         inflight.current = false;
         stopRequested.current = false;
         lockedRef.current = false;
         setLocked(false);
         setRecording(false);
         setSeconds(0);
+        setTranscript("");
         if (tick.current) clearInterval(tick.current);
       });
   }, [onCaptured, clearNoticeLater, origin, onFragment]);
@@ -358,7 +368,7 @@ export function useVoice(onCaptured: () => void, options: VoiceOptions = {}) {
   // registers the ⌥space listeners against them, and a new pair every 100ms is a new pair of
   // native listeners every 100ms.
   return useMemo(
-    () => ({ recording, locked, seconds, notice, start, stop: release, finish, drop, dismissNotice }),
-    [recording, locked, seconds, notice, start, release, finish, drop, dismissNotice],
+    () => ({ recording, locked, seconds, transcript, notice, start, stop: release, finish, drop, dismissNotice }),
+    [recording, locked, seconds, transcript, notice, start, release, finish, drop, dismissNotice],
   );
 }

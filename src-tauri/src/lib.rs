@@ -1821,7 +1821,9 @@ fn orphaned_recordings() -> Result<Vec<OrphanedRecording>, String> {
 #[tauri::command(async)]
 fn run_native_speech_recognition(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     max_ms: Option<u64>,
+    on_transcript: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<VoiceCaptureResult, String> {
     #[cfg(target_os = "macos")]
     {
@@ -1840,8 +1842,9 @@ fn run_native_speech_recognition(
         // being created or the mac is asking about the microphone is still seen.
         speech::arm_stop();
         let cmd_tx = app.state::<SpeechCommandTx>().0.clone();
+        let on_transcript = on_transcript.map(|id| id.channel_on(webview));
         cmd_tx
-            .send((max_ms, path, result_tx, Some(event_tx)))
+            .send((max_ms, path, result_tx, Some(event_tx), on_transcript))
             .map_err(|_| "the voice pipeline is not running".to_string())?;
         match result_rx.recv_timeout(std::time::Duration::from_secs(180)) {
             Ok(Ok(capture)) => Ok(VoiceCaptureResult {
@@ -1857,7 +1860,7 @@ fn run_native_speech_recognition(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, max_ms);
+        let _ = (app, webview, max_ms, on_transcript);
         Err("Voice capture is only available on macOS".to_string())
     }
 }

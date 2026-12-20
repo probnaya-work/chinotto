@@ -6,6 +6,7 @@
  * only names the calls and their shapes.
  */
 
+import { Channel } from "@tauri-apps/api/core";
 import { invokeRecord as tauriInvoke } from "./recordPrivacy";
 import { save } from "@tauri-apps/plugin-dialog";
 import * as dev from "./recordDevData";
@@ -688,8 +689,15 @@ export function prepareVoiceAccess(): Promise<VoiceAccessResult> {
 }
 
 /** Hold to speak. Records to a file, and transcribes it if it can. */
-export function recordVoice(maxMs?: number): Promise<VoiceCaptureResult> {
-  return invoke<VoiceCaptureResult>("run_native_speech_recognition", { maxMs });
+export function recordVoice(
+  maxMs?: number,
+  onTranscript?: (text: string) => void,
+): Promise<VoiceCaptureResult> {
+  const channel = onTranscript ? new Channel(onTranscript) : undefined;
+  return invoke<VoiceCaptureResult>("run_native_speech_recognition", {
+    maxMs,
+    onTranscript: channel,
+  });
 }
 
 /** Ask the native capture to finish. Gesture semantics (hold/tap/lock) stay in `useVoice`. */

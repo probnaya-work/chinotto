@@ -395,6 +395,7 @@ impl SpeechManager {
         max_ms: u64,
         audio_path: &std::path::Path,
         event_tx: Option<mpsc::SyncSender<&'static str>>,
+        on_transcript: Option<tauri::ipc::Channel<String>>,
     ) -> Result<VoiceCapture, String> {
         let t0 = Instant::now();
         eprintln!("[Speech] {} ms - capture started", t0.elapsed().as_millis());
@@ -563,15 +564,12 @@ impl SpeechManager {
                     let text = unsafe { result.bestTranscription().formattedString() }.to_string();
                     let ms = started.lock().map(|t| t.elapsed().as_millis()).unwrap_or(0);
                     if final_result {
-                        eprintln!("[Speech] {ms} ms - phrase final: {text}");
-                    } else {
-                        if let Ok(mut sent) = first_partial.lock() {
-                            if !*sent {
-                                *sent = true;
-                                eprintln!("[Speech] {ms} ms - first partial: {text}");
-                            }
+                        eprintln!("[Speech] {ms} ms - phrase final");
+                    } else if let Ok(mut sent) = first_partial.lock() {
+                        if !*sent {
+                            *sent = true;
+                            eprintln!("[Speech] {ms} ms - first partial");
                         }
-                        eprintln!("[Speech] {ms} ms - phrase partial: {text}");
                     }
                     let _ = tx.send(SegmentEvent::Words {
                         generation: this_generation,
@@ -628,6 +626,7 @@ impl SpeechManager {
         // was armed by `arm_stop()` before this thread was even asked — see there for why
         // it must not be cleared here.
         let deadline = Instant::now() + Duration::from_millis(max_ms);
+        let mut last_preview = None;
         while Instant::now() < deadline {
             if STOP_REQUESTED.swap(false, Ordering::SeqCst) {
                 break;
@@ -642,11 +641,18 @@ impl SpeechManager {
                         text,
                         final_result,
                     } if Some(event_generation) == current_generation => {
-                        if let Ok(mut words) = transcript.lock() {
+                        let preview = transcript.lock().ok().and_then(|mut words| {
                             words.observe(&text);
                             if final_result {
                                 words.commit_segment();
                             }
+                            on_transcript.as_ref().and_then(|_| words.composed())
+                        });
+                        if preview != last_preview {
+                            if let (Some(channel), Some(text)) = (&on_transcript, &preview) {
+                                let _ = channel.send(text.clone());
+                            }
+                            last_preview = preview;
                         }
                         restart_segment |= final_result;
                     }
@@ -925,21 +931,22 @@ pub struct VoiceCapture {
     pub recognition: Recognition,
 }
 
-/// Command for the speech thread: (max_ms, where to write the audio, result, state events).
+/// Capture request and the destinations for its result, state, and live words.
 pub type SpeechCommand = (
     u64,
     std::path::PathBuf,
     mpsc::SyncSender<Result<VoiceCapture, String>>,
     Option<mpsc::SyncSender<&'static str>>,
+    Option<tauri::ipc::Channel<String>>,
 );
 
 /// Run the long-lived speech loop: warm up on first use, then handle capture commands.
 pub fn run_speech_loop(rx: mpsc::Receiver<SpeechCommand>) {
     let manager = SpeechManager::new();
     eprintln!("[Speech] Speech loop started (warm-up deferred to first use)");
-    while let Ok((max_ms, audio_path, result_tx, event_tx)) = rx.recv() {
+    while let Ok((max_ms, audio_path, result_tx, event_tx, on_transcript)) = rx.recv() {
         CAPTURING.store(true, Ordering::SeqCst);
-        let result = manager.run_capture(max_ms, &audio_path, event_tx);
+        let result = manager.run_capture(max_ms, &audio_path, event_tx, on_transcript);
         CAPTURING.store(false, Ordering::SeqCst);
         let _ = result_tx.send(result);
     }

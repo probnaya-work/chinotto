@@ -1049,7 +1049,7 @@ export function RecordApp() {
         {locked ? <LockedRecord protection={protection} words={captureInput} onWords={setCaptureInput} capture={handleLeave}
           voice={{ onStartSpeaking: IS_WINDOWS ? undefined : () => void voice.start(), onReleaseSpeaking: voice.stop,
             speaking: voice.recording, speakingLocked: voice.locked, speakingSeconds: voice.seconds,
-            onFinishSpeaking: voice.finish }} /> : surface === "sync" ? (
+            onFinishSpeaking: voice.finish, transcript: voice.transcript }} /> : surface === "sync" ? (
           <Sync
             contactUid={syncUid ?? undefined}
             state={syncState}
@@ -1257,6 +1257,7 @@ export function RecordApp() {
                   onStartSpeaking={IS_WINDOWS ? undefined : voice.start}
                   onReleaseSpeaking={voice.stop}
                   onFinishSpeaking={voice.finish}
+                  transcript={voice.transcript}
                   notice={micNotice(voice.notice, () => {
                     voice.dismissNotice();
                     void api.openMicrophoneSettings().catch(() => {});

@@ -367,6 +367,18 @@ export function TrayCapture() {
             <span style={metaStyle("var(--size-meta-sm)")}>
               {voice.locked ? "hands-free" : "holding"} · {durationLabel(voice.seconds)}
             </span>
+            {voice.transcript && (
+              <span style={{
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                color: "var(--ink-far)",
+                fontStyle: "italic",
+              }} title={voice.transcript}>
+                {voice.transcript}
+              </span>
+            )}
           </div>
         ) : (
           <div

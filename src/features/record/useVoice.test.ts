@@ -78,6 +78,31 @@ describe("ending a recording", () => {
     hook.unmount();
   });
 
+  it("shows recognition updates while recording and ignores late words after capture ends", async () => {
+    let rejectCapture!: (reason: Error) => void;
+    vi.mocked(api.recordVoice).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectCapture = reject;
+      }),
+    );
+    const hook = await holding();
+    const preview = vi.mocked(api.recordVoice).mock.lastCall?.[1];
+    expect(preview).toBeTypeOf("function");
+
+    act(() => preview?.("first phrase"));
+    expect(hook.result.current.transcript).toBe("first phrase");
+    act(() => preview?.("first phrase and the next"));
+    expect(hook.result.current.transcript).toBe("first phrase and the next");
+    expect(hook.result.current.recording).toBe(true);
+
+    await act(async () => rejectCapture(new Error("capture interrupted")));
+    await act(async () => hook.result.current.start());
+    act(() => preview?.("words from the previous recording"));
+    expect(hook.result.current.recording).toBe(true);
+    expect(hook.result.current.transcript).toBe("");
+    hook.unmount();
+  });
+
   it("locks a quick space tap, then leaves it on the next space press", async () => {
     const hook = await holding();
     act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key: " " })));
@@ -185,19 +210,25 @@ describe("ending a recording", () => {
     hook.unmount();
   });
 
-  it("uses the first hold only for a permission sheet and creates no junk recording", async () => {
-    vi.mocked(api.prepareVoiceAccess).mockResolvedValueOnce({
-      microphone: "granted",
-      prompted: true,
-    });
+  it("returns from the permission sheet to capture without creating a junk recording", async () => {
+    let answer!: (value: api.VoiceAccessResult) => void;
+    vi.mocked(api.prepareVoiceAccess).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
     const hook = renderHook(() => useVoice(() => {}));
 
-    await act(async () => hook.result.current.start());
+    act(() => hook.result.current.start());
+    act(() => window.dispatchEvent(new Event("blur")));
+    await act(async () => answer({ microphone: "granted", prompted: true }));
 
     expect(api.recordVoice).not.toHaveBeenCalled();
     expect(api.captureVoice).not.toHaveBeenCalled();
     expect(hook.result.current.recording).toBe(false);
     expect(hook.result.current.notice).toBe("ready");
+    await act(async () => hook.result.current.start());
+    expect(hook.result.current.recording).toBe(true);
     hook.unmount();
   });
 
