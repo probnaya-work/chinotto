@@ -1666,12 +1666,23 @@ struct VoiceAccessResult {
 #[tauri::command(async)]
 #[cfg(target_os = "macos")]
 async fn prepare_voice_access(app: tauri::AppHandle) -> Result<VoiceAccessResult, String> {
+    use speech::PermissionState;
+
+    let microphone_state = speech::microphone_permission_state();
+    let speech_needs_permission = microphone_state != PermissionState::Denied
+        && speech::speech_permission_state() == PermissionState::Undetermined;
+    let _permission_prompt =
+        if microphone_state == PermissionState::Undetermined || speech_needs_permission {
+            Some(privacy::begin_voice_permission_prompt(&app)?)
+        } else {
+            None
+        };
     let mut prompted = false;
-    let microphone = match speech::microphone_permission_state() {
-        speech::PermissionState::Granted => "granted",
-        speech::PermissionState::Denied => "denied",
-        speech::PermissionState::Legacy => "legacy",
-        speech::PermissionState::Undetermined => {
+    let microphone = match microphone_state {
+        PermissionState::Granted => "granted",
+        PermissionState::Denied => "denied",
+        PermissionState::Legacy => "legacy",
+        PermissionState::Undetermined => {
             prompted = true;
             let (tx, rx) = mpsc::sync_channel(1);
             app.run_on_main_thread(move || speech::request_microphone_permission(tx))
@@ -1682,14 +1693,16 @@ async fn prepare_voice_access(app: tauri::AppHandle) -> Result<VoiceAccessResult
             .await
             .map_err(|e| e.to_string())?
             .map_err(|_| "the microphone permission question did not come back".to_string())?;
-            if granted { "granted" } else { "denied" }
+            if granted {
+                "granted"
+            } else {
+                "denied"
+            }
         }
     };
 
     // There is no point presenting a second sheet after the microphone was refused.
-    if microphone != "denied"
-        && speech::speech_permission_state() == speech::PermissionState::Undetermined
-    {
+    if microphone != "denied" && speech_needs_permission {
         prompted = true;
         let (tx, rx) = mpsc::sync_channel(1);
         app.run_on_main_thread(move || speech::request_speech_permission(tx))

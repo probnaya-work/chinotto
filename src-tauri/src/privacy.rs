@@ -14,6 +14,8 @@ struct Session {
     snapshot: Snapshot,
     path: PathBuf,
     authentication_interrupted: bool,
+    #[cfg(target_os = "macos")]
+    voice_permission_pending: bool,
 }
 pub struct Privacy(Mutex<Session>);
 
@@ -33,6 +35,8 @@ impl Privacy {
         Self(Mutex::new(Session {
             path,
             authentication_interrupted: false,
+            #[cfg(target_os = "macos")]
+            voice_permission_pending: false,
             snapshot: Snapshot {
                 enabled,
                 locked: enabled,
@@ -46,6 +50,12 @@ impl Privacy {
             .lock()
             .map(|s| s.snapshot)
             .map_err(|_| "device protection unavailable".into())
+    }
+    #[cfg(target_os = "macos")]
+    fn voice_permission_pending(&self) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|session| session.voice_permission_pending)
     }
     fn lock(&self, reason: LockReason) {
         if let Ok(mut session) = self.0.lock() {
@@ -92,6 +102,35 @@ impl Privacy {
         }
         session.snapshot.locked = false;
         Ok(session.snapshot)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub struct VoicePermissionPrompt(tauri::AppHandle);
+
+#[cfg(target_os = "macos")]
+pub fn begin_voice_permission_prompt(
+    app: &tauri::AppHandle,
+) -> Result<VoicePermissionPrompt, String> {
+    let privacy = app.state::<Privacy>();
+    let mut session = privacy
+        .0
+        .lock()
+        .map_err(|_| "device protection unavailable")?;
+    if session.voice_permission_pending {
+        return Err("voice permission already in progress".into());
+    }
+    session.voice_permission_pending = true;
+    Ok(VoicePermissionPrompt(app.clone()))
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for VoicePermissionPrompt {
+    fn drop(&mut self) {
+        let app = self.0.clone();
+        let _ = self
+            .0
+            .run_on_main_thread(move || mac::end_voice_permission_prompt(&app));
     }
 }
 
@@ -416,6 +455,7 @@ mod mac {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
+        crate::record_playback::stop(mtm);
         for (label, window) in app.webview_windows() {
             let Ok(raw) = window.ns_window() else {
                 continue;
@@ -471,18 +511,43 @@ mod mac {
         });
     }
 
-    fn allows_authentication_focus(app: &NSRunningApplication) -> bool {
-        if app.processIdentifier() as u32 == std::process::id() {
-            return true;
-        }
-        // The system credential prompt activates its own app. Its focus change
-        // still locks reads, but a real app switch must expire the pending prompt.
+    fn is_system_agent(app: &NSRunningApplication, identifier: &str) -> bool {
         app.bundleIdentifier()
-            .is_some_and(|id| id.to_string() == "com.apple.LocalAuthentication.UIAgent")
+            .is_some_and(|id| id.to_string() == identifier)
             && app
                 .bundleURL()
                 .and_then(|url| url.path())
                 .is_some_and(|path| path.to_string().starts_with("/System/Library/"))
+    }
+
+    fn allows_authentication_focus(app: &NSRunningApplication) -> bool {
+        app.processIdentifier() as u32 == std::process::id()
+            || is_system_agent(app, "com.apple.LocalAuthentication.UIAgent")
+    }
+
+    fn is_voice_permission_agent(app: &NSRunningApplication) -> bool {
+        is_system_agent(app, "com.apple.UserNotificationCenter")
+    }
+
+    fn lock_if_reading(app: &tauri::AppHandle) {
+        let state = app.state::<Privacy>().snapshot();
+        if state.map_or(true, |s| s.busy || s.enabled && !s.locked) {
+            lock_app(app);
+        }
+    }
+
+    pub(super) fn end_voice_permission_prompt(app: &tauri::AppHandle) {
+        if let Ok(mut session) = app.state::<Privacy>().0.lock() {
+            session.voice_permission_pending = false;
+        }
+        if NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .is_some_and(|frontmost| {
+                !allows_authentication_focus(&frontmost) && !is_voice_permission_agent(&frontmost)
+            })
+        {
+            lock_if_reading(app);
+        }
     }
 
     pub async fn finish_on_main_thread(
@@ -514,7 +579,18 @@ mod mac {
         let center = NSNotificationCenter::defaultCenter();
         let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
         let lost = app.clone();
-        let resign = RcBlock::new(move |_| lock_for(&lost, LockReason::FocusLost));
+        let resign = RcBlock::new(move |_| {
+            let privacy = lost.state::<Privacy>();
+            if privacy.voice_permission_pending() {
+                // Cover private material during the focus handoff. Workspace activation
+                // confirms whether the user left Chinotto or answered the permission sheet.
+                if privacy.snapshot().map_or(true, |s| s.enabled) {
+                    conceal(&lost);
+                }
+            } else {
+                lock_for(&lost, LockReason::FocusLost);
+            }
+        });
         let interrupted = app.clone();
         let interrupt = RcBlock::new(move |_| lock_app(&interrupted));
         let switched = app.clone();
@@ -525,11 +601,12 @@ mod mac {
                 .userInfo()
                 .and_then(|info| info.objectForKey(unsafe { NSWorkspaceApplicationKey }))
                 .and_then(|object| object.downcast::<NSRunningApplication>().ok());
-            if !next.as_deref().is_some_and(allows_authentication_focus) {
-                let state = switched.state::<Privacy>().snapshot();
-                if state.map_or(true, |s| s.busy || s.enabled && !s.locked) {
-                    lock_app(&switched);
-                }
+            let voice_permission = switched.state::<Privacy>().voice_permission_pending();
+            if !next.as_deref().is_some_and(|next| {
+                allows_authentication_focus(next)
+                    || (voice_permission && is_voice_permission_agent(next))
+            }) {
+                lock_if_reading(&switched);
             }
         });
         let active = RcBlock::new(move |_| announce(&app));
