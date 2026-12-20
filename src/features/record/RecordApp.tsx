@@ -160,9 +160,11 @@ function settingsSyncLine(
   if (state === "checking") return "paused · waiting to verify this device.";
   if (state === "revoked") return "off · this device was removed.";
   if (offline) return `on · offline, ${pending} waiting.`;
-  const others = devices?.filter((d) => !d.isThisDevice) ?? [];
+  if (!devices) return "on · checking devices.";
+  const others = devices.filter((d) => !d.isThisDevice);
+  if (others.length === 1 && (!others[0].lastSeenAt || Date.now() - others[0].lastSeenAt.getTime() >= 30 * 86400000)) return `on · ${DESKTOP_DEVICE} is connected.`;
   if (others.length === 1) return `on · ${DESKTOP_DEVICE} and ${others[0].name}.`;
-  if (others.length > 1) return `on · ${DESKTOP_DEVICE} and ${others.length} other devices.`;
+  if (others.length > 1) return `on · ${DESKTOP_DEVICE} is connected.`;
   return `on · only ${DESKTOP_DEVICE} so far.`;
 }
 

@@ -134,3 +134,31 @@ it('keeps an unsuccessful metadata send visible while capture remains local', ()
   render(<Sync {...props({ state: 'on', pending: 1, failed: 1 })} />);
   expect(screen.getByText(/some history or links could not be sent/)).toBeInTheDocument();
 });
+
+it("lists same-name devices separately without counting every installation as a new phone", () => {
+  const now = new Date();
+  const phone = (id: string, days: number, name = "iPhone") => ({
+    id, isThisDevice: false, name, platform: "iphone", revokedAt: null,
+    lastSeenAt: new Date(now.getTime() - days * 86400000),
+  });
+  const onRemoveDevice = vi.fn();
+  render(<Sync {...props({ state:"on", now, onRemoveDevice, devices:[
+    phone("a", 3), phone("b", 0), phone("c", 0), phone("d", 31, "iPad"),
+  ] })}/>);
+  expect(screen.getAllByText("iPhone")).toHaveLength(2);
+  expect(screen.queryByText("iPad")).toBeNull();
+  fireEvent.click(screen.getByText("earlier installations · 2 ↓"));
+  expect(screen.getAllByText("iPhone")).toHaveLength(3);
+  expect(screen.getByText("iPad")).toBeInTheDocument();
+  expect(onRemoveDevice).not.toHaveBeenCalled();
+});
+
+it("does not mistake the time a difference was found for an edit timestamp", () => {
+  const onResolveConflict = vi.fn();
+  render(<Sync {...props({state:"on", onResolveConflict, conflicts:[
+    {fragmentId:"f",localText:"line\n",remoteText:"line",shows:"local",noticedAt:"2026-10-04T18:12:00Z"},
+  ]})}/>);
+  expect(screen.getByText(/only the outer spacing differs/)).toBeInTheDocument();
+  expect(screen.queryByText(/corrected|edited on two devices/i)).toBeNull();
+  expect(onResolveConflict).not.toHaveBeenCalled();
+});

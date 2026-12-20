@@ -14,6 +14,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import QRCode from "react-qr-code";
 import { metaStyle } from "../../design/tiers";
 import { clockLabel, dayLabel } from "./format";
+import { deviceGroups } from "../../lib/deviceGroups";
 import type { SyncDevice } from "../../lib/syncDevices";
 import type { WordingConflict } from "../../lib/recordApi";
 import { DESKTOP_DEVICE } from "../../lib/desktopPlatform";
@@ -68,6 +69,8 @@ const signInButton: CSSProperties = {
 };
 
 export function Sync(props: SyncProps) {
+  const [expanded, setExpanded] = useState(false);
+  const { recent, earlier } = deviceGroups(props.devices ?? [], props.now.getTime(), d => d.lastSeenAt?.getTime() ?? null);
   const [contacts, setContacts] = useState(false);
   const [confirm, setConfirm] = useState<{ kind: "device"; id: string } | { kind: "stop" } | null>(
     null,
@@ -237,7 +240,7 @@ export function Sync(props: SyncProps) {
               {props.devices === null ? (
                 <Secondary>waiting for the device list.</Secondary>
               ) : (
-                props.devices.map((d) => (
+                (expanded ? [...recent, ...earlier] : recent).map((d) => (
                   <div key={d.id}>
                     <div style={{ display: "flex", gap: "18px", alignItems: "baseline" }}>
                       <span
@@ -263,8 +266,8 @@ export function Sync(props: SyncProps) {
 
                     {confirm?.kind === "device" && confirm.id === d.id ? (
                       <InPlace>
-                        remove {d.name} from this record? what is already on that device stays
-                        there; it just stops receiving.{" "}
+                        remove {d.name} ({lastSeen(d, props.offline, props.now)}) from this record?
+                        the local copy stays on that device.{" "}
                         <Verb
                           quiet
                           onClick={() => {
@@ -281,6 +284,13 @@ export function Sync(props: SyncProps) {
                 ))
               )}
 
+              {earlier.length > 0 && (
+                <div style={{ paddingLeft: "26px", ...metaStyle("var(--size-utility-2)") }}>
+                  <Verb quiet onClick={() => { setConfirm(null); setExpanded(!expanded); }}>
+                    {expanded ? "hide earlier installations ↑" : `earlier installations · ${earlier.length} ↓`}
+                  </Verb>
+                </div>
+              )}
               {props.devices !== null && props.devices.filter((d) => !d.isThisDevice).length === 0 ? (
                 <div
                   style={{
@@ -376,8 +386,8 @@ export function Sync(props: SyncProps) {
               }}
             >
               {props.conflicts.length === 1
-                ? "one thought was edited on two devices"
-                : `${props.conflicts.length} thoughts were edited on two devices`}
+                ? "one thought has two versions"
+                : `${props.conflicts.length} thoughts have two versions`}
             </div>
             <Secondary>
               both versions are saved. the record shows the one from{" "}
@@ -389,10 +399,14 @@ export function Sync(props: SyncProps) {
                 key={c.fragmentId}
                 style={{ display: "flex", flexDirection: "column", gap: "14px", marginTop: "4px" }}
               >
+                <div style={metaStyle()}>
+                  found {dayLabel(new Date(c.noticedAt), props.now)} {clockLabel(new Date(c.noticedAt))}
+                  {c.localText.trim() === c.remoteText.trim() ? " · only the outer spacing differs" : ""}
+                </div>
                 {(
                   [
                     ["local", `on ${DESKTOP_DEVICE}`, c.localText],
-                    ["remote", "on another device", c.remoteText],
+                    ["remote", "another saved version", c.remoteText],
                   ] as const
                 ).map(([which, where, text]) => {
                   const shown = c.shows === which;
@@ -408,8 +422,7 @@ export function Sync(props: SyncProps) {
                       }}
                     >
                       <div style={metaStyle()}>
-                        corrected {where} · {dayLabel(new Date(c.noticedAt), props.now)}{" "}
-                        {clockLabel(new Date(c.noticedAt))}
+                        {where}
                       </div>
                       <div
                         onClick={() => props.onOpenFragment(c.fragmentId)}
@@ -418,7 +431,7 @@ export function Sync(props: SyncProps) {
                           lineHeight: 1.3,
                           color: "var(--ink)",
                           fontVariationSettings: "'wdth' 94",
-                          cursor: "pointer",
+                          cursor: "pointer", whiteSpace: "pre-wrap", overflowWrap: "anywhere",
                         }}
                       >
                         {text}
