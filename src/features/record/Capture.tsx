@@ -248,7 +248,7 @@ export function Capture({
           onKeyUp={handleKeyUp}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
-          aria-label="Leave a fragment"
+          aria-label="Capture a thought"
           spellCheck={false}
           style={{
             flex: 1,

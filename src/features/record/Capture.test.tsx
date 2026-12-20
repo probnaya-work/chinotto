@@ -22,7 +22,7 @@ describe("desktop voice gestures", () => {
       />,
     );
 
-    const field = screen.getByLabelText("Leave a fragment");
+    const field = screen.getByLabelText("Capture a thought");
     fireEvent.keyDown(field, { key: " " });
     fireEvent.keyUp(field, { key: " " });
     expect(start).toHaveBeenCalledTimes(1);
@@ -73,7 +73,7 @@ function FindCapture() {
 }
 it('opens visible Find in the focused field and gives an unfinished capture back', () => {
   render(<FindCapture />);
-  const field = screen.getByLabelText('Leave a fragment');
+  const field = screen.getByLabelText('Capture a thought');
   fireEvent.change(field, { target: { value: 'unfinished thought' } });
   fireEvent.click(screen.getByRole('button', { name: 'Find in the Record' }));
   expect(field).toHaveValue('/');

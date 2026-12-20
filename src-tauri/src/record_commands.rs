@@ -100,7 +100,7 @@ pub fn correct_fragment(
 ) -> Result<crate::db::record::Fragment, String> {
     let body = body.trim_end();
     if body.trim().is_empty() {
-        return Err("a correction cannot empty a moment".to_string());
+        return Err("a thought cannot be empty".to_string());
     }
     db.correct_fragment(&id, body).map_err(|e| e.to_string())?;
     // The legacy row carries the current wording; the wording it replaced stays in
@@ -110,7 +110,7 @@ pub fn correct_fragment(
     // reconstruct its capture time — an empty created_at would corrupt the remote document.
     db.fragment(&id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "fragment vanished during correction".to_string())
+        .ok_or_else(|| "this thought is no longer available".to_string())
 }
 
 #[tauri::command(async)]

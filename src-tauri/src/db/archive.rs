@@ -240,7 +240,7 @@ impl Archive {
             let fragment = normalize(&input, "fragment", None)?;
             let id = string(&fragment["id"])?;
             if !ids.insert(id.to_string()) {
-                return Err("The archive contains duplicate moment IDs.".into());
+                return Err("The archive contains duplicate thought IDs.".into());
             }
             let mut children = BTreeMap::new();
             for (key, max) in [
@@ -545,7 +545,7 @@ fn preview(conn: &Connection, archive: &Archive) -> Result<Preview> {
                 != chrono::DateTime::parse_from_rfc3339(m.fragment["captured_at"].as_str().unwrap())
                     .ok()
             {
-                return Err("A moment ID belongs to a different capture. The archive cannot be combined safely.".into());
+                return Err("A thought in this archive has the same ID as a different thought. The archive cannot be combined safely.".into());
             }
         }
     }

@@ -122,7 +122,7 @@ export function hasKnownCaptureMethod(f: Fragment): boolean {
   return f.captureMethod !== "imported";
 }
 
-/** Leave a fragment in the Record. */
+/** Capture a thought in the Record. */
 export function captureFragment(
   body: string,
   captureMethod: CaptureMethod = "typed",

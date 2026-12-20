@@ -409,7 +409,7 @@ fn validated_space_for_write(db: &Db, space_id: &Option<String>) -> Result<Optio
 fn create_entry(db: tauri::State<Db>, input: CreateEntryIn) -> Result<String, String> {
     let trimmed = input.text.trim();
     if trimmed.is_empty() {
-        return Err("entry text cannot be empty".to_string());
+        return Err("a thought cannot be empty".to_string());
     }
     let sid = validated_space_for_write(&db, &input.space_id)?;
     let id = uuid::Uuid::new_v4().to_string();
@@ -423,7 +423,7 @@ fn create_entry(db: tauri::State<Db>, input: CreateEntryIn) -> Result<String, St
 fn restore_entry(db: tauri::State<Db>, input: RestoreEntryIn) -> Result<String, String> {
     let trimmed = input.text.trim();
     if trimmed.is_empty() {
-        return Err("entry text cannot be empty".to_string());
+        return Err("a thought cannot be empty".to_string());
     }
     let sid = validated_space_for_write(&db, &input.space_id)?;
     match db.create_entry(&input.id, trimmed, &input.created_at, sid.as_deref()) {
@@ -448,7 +448,7 @@ fn generate_embedding(app: tauri::AppHandle, entry_id: String) -> Result<(), Str
         let entry = db
             .get_entry_by_id(&entry_id)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "entry not found".to_string())?;
+            .ok_or_else(|| "thought not found".to_string())?;
         entry.text
     };
     std::thread::spawn(move || {
@@ -473,7 +473,7 @@ fn classify_entry_theme_for_entry(db: &Db, entry_id: &str) -> Result<(), String>
     let entry = db
         .get_entry_by_id(entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     if db
         .entry_theme_locked(entry_id)
         .map_err(|e| e.to_string())?
@@ -656,7 +656,7 @@ fn ensure_embeddings_for_related_search(db: &Db, entry_id: &str) -> Result<(), S
     let current = db
         .get_entry_by_id(entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     if db
         .get_embedding(entry_id)
         .map_err(|e| e.to_string())?
@@ -850,7 +850,7 @@ pub(crate) fn get_resurfaced_entry_impl<R: rand::RngCore>(
     let row = db
         .get_entry_by_id(&picked.id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     let linked = entries_with_trail_link_ids(&all_rows);
     let row = if linked.contains(&row.id) {
         row
@@ -890,7 +890,7 @@ fn get_thought_trail(db: tauri::State<Db>, entry_id: String) -> Result<Vec<Entry
     let current = db
         .get_entry_by_id(&entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     let pinned_ids: std::collections::HashSet<String> = db
         .list_pinned_entry_ids()
         .map_err(|e| e.to_string())?
@@ -1053,7 +1053,7 @@ fn search_entries(
 fn pin_entry(db: tauri::State<Db>, entry_id: String) -> Result<(), String> {
     db.get_entry_by_id(&entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     db.insert_pinned(&entry_id).map_err(|e| e.to_string())
 }
 
@@ -1076,7 +1076,7 @@ fn mark_entry_continuation(
 ) -> Result<Option<ContinuationMarkerPayload>, String> {
     db.get_entry_by_id(&entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     let marked = db
         .mark_entry_continuation(&entry_id, from_offset, &text)
         .map_err(|e| e.to_string())?;
@@ -1196,7 +1196,7 @@ fn revoke_share_thread(db: tauri::State<Db>, token: String) -> Result<(), String
     if db.revoke_share_thread(&token).map_err(|e| e.to_string())? {
         Ok(())
     } else {
-        Err("thread not found or already revoked".to_string())
+        Err("sharing link not found or already revoked".to_string())
     }
 }
 
@@ -1209,7 +1209,7 @@ fn write_utf8_file(path: String, contents: String) -> Result<(), String> {
 fn update_entry(db: tauri::State<Db>, entry_id: String, text: String) -> Result<(), String> {
     db.get_entry_by_id(&entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     db.update_entry_text(&entry_id, &text)
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1223,7 +1223,7 @@ fn set_entry_space(
 ) -> Result<(), String> {
     db.get_entry_by_id(&entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     let sid = validated_space_for_write(&db, &space_id)?;
     db.update_entry_space(&entry_id, sid.as_deref())
         .map_err(|e| e.to_string())
@@ -1238,7 +1238,7 @@ fn record_entry_open(db: tauri::State<Db>, entry_id: String) -> Result<(), Strin
 fn delete_entry(db: tauri::State<Db>, entry_id: String) -> Result<(), String> {
     db.get_entry_by_id(&entry_id)
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "entry not found".to_string())?;
+        .ok_or_else(|| "thought not found".to_string())?;
     db.delete_entry(&entry_id).map_err(|e| e.to_string())
 }
 

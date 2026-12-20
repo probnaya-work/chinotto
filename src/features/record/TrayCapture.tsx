@@ -431,7 +431,7 @@ export function TrayCapture() {
                 e.preventDefault();
                 voice.stop();
               }}
-              aria-label={continuing ? "Continue this" : "Leave a fragment"}
+              aria-label={continuing ? "Continue this" : "Capture a thought"}
               placeholder={continuing ? "continue it" : "anything"}
               spellCheck={false}
               style={{

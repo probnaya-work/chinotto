@@ -273,7 +273,7 @@ export async function deleteAllEntries(): Promise<void> {
 
 /** Firestore pull ingest (mobile sync.md). Returns count of newly inserted rows. */
 export async function ingestFirestoreEntries(
-  entries: { id: string; text: string; createdAt: string }[]
+  entries: { id: string; text: string; createdAt: string; sharedFrom?: string }[]
 ): Promise<number> {
   return invoke<number>("ingest_firestore_entries", { entries });
 }

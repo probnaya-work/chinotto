@@ -59,9 +59,9 @@ const object = (v: unknown): v is Record<string, unknown> =>
 function checkSize(value: unknown): void {
   if (object(value) && object(value.wordings)) {
     const nodes = Object.values(value.wordings);
-    if (nodes.length > 2048) throw new Error('Record history has too many versions to sync in one entry');
+    if (nodes.length > 2048) throw new Error('Record history has too many versions to sync in one thought');
     if (nodes.some((node) => object(node) && Array.isArray(node.parents) && node.parents.length > 32)) {
-      throw new Error('Record history has too many concurrent versions to sync in one entry');
+      throw new Error('Record history has too many concurrent versions to sync in one thought');
     }
   }
   const text = JSON.stringify(value);
@@ -70,7 +70,7 @@ function checkSize(value: unknown): void {
     const n = char.codePointAt(0)!;
     bytes += n < 128 ? 1 : n < 2048 ? 2 : n < 65536 ? 3 : 4;
   }
-  if (bytes > 400_000) throw new Error('Record history is too large to sync in one entry');
+  if (bytes > 400_000) throw new Error('Record history is too large to sync in one thought');
 }
 export async function readRecordWire(id: string, value: unknown, digest: Digest): Promise<RecordWire> {
   if (!object(value) || value.version !== 1 || typeof value.capturedAt !== 'string' ||

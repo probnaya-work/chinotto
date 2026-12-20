@@ -90,7 +90,7 @@ const RETURN: ReturnValue = {
 };
 
 function field(): HTMLTextAreaElement {
-  return screen.getByLabelText(/leave a fragment|continue this/i) as HTMLTextAreaElement;
+  return screen.getByLabelText(/capture a thought|continue this/i) as HTMLTextAreaElement;
 }
 
 /** The panel is shown by the tray, not by mounting: the webview is never torn down. */

@@ -78,7 +78,7 @@ export interface RecordProps {
   onEditSave?: () => void;
   onEditCancel?: () => void;
 
-  /** "↳ moment 3 of a line · since march", by fragment id. */
+  /** "↳ thought 3 of a line · since march", by fragment id. */
   lineMeta?: Map<string, string>;
 
   /** Keyboard: ↓ from the edge lands here. */
