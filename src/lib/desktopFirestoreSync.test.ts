@@ -46,8 +46,15 @@ vi.mock("firebase/firestore", async (importOriginal) => {
     getDocsFromServer: vi.fn(async (coll: { __path: string }) => {
       deleteCallLog.calls.push(`getDocs:${coll.__path}`);
       const docs = deleteCallLog.collections[coll.__path] ?? [];
-      return { docs: docs.map((d) => ({ ref: d })) };
+      return { docs: docs.map((d) => ({ ref: d, id: d.__path.split('/').pop() })) };
     }),
+    writeBatch: () => {
+      const paths: string[] = [];
+      return {
+        delete: (ref: { __path: string }) => paths.push(ref.__path),
+        commit: async () => deleteCallLog.calls.push("batch:" + paths.join(",")),
+      };
+    },
     deleteDoc: vi.fn(async (ref: { __path: string }) => {
       deleteCallLog.calls.push(`deleteDoc:${ref.__path}`);
     }),
@@ -171,6 +178,15 @@ describe("deleteCloudAccount", () => {
     await deleteCloudAccount(confirmIdentity);
     expect(deleteCallLog.calls).toContain("deleteDoc:users/uid1/user_themes/t1");
     expect(deleteCallLog.calls).toContain("deleteDoc:users/uid1/devices/d1");
+  });
+
+  it("removes both contact links together and leaves the recipient’s entries alone", async () => {
+    deleteCallLog.collections["users/uid1/contacts"] = [{ __path: "users/uid1/contacts/uid2" }];
+    await deleteCloudAccount(confirmIdentity);
+    expect(deleteCallLog.calls).toContain("batch:users/uid1/contacts/uid2,users/uid2/contacts/uid1");
+    expect(deleteCallLog.calls).toContain("getDocs:users/uid1/reports");
+    expect(deleteCallLog.calls).toContain("getDocs:users/uid1/contactBlocks");
+    expect(deleteCallLog.calls.join(" ")).not.toContain("users/uid2/entries");
   });
 
   it("leaves all cloud data alone when reauthentication is cancelled", async () => {

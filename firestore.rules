@@ -5,10 +5,102 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if request.auth != null;
     }
+    function member() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    function validName(name) {
+      return name is string && name.size() > 0 && name.size() <= 80;
+    }
+    function contactPath(owner, other) {
+      return /databases/$(database)/documents/users/$(owner)/contacts/$(other);
+    }
+    function unblocked(a, b) {
+      return !exists(/databases/$(database)/documents/users/$(a)/contactBlocks/$(b)) &&
+        !exists(/databases/$(database)/documents/users/$(b)/contactBlocks/$(a));
+    }
+    function invitePath(owner, token) {
+      return /databases/$(database)/documents/users/$(owner)/contactInvites/$(token);
+    }
+    function fresh(data) {
+      return request.time < data.createdAt + duration.value(7, 'd');
+    }
     match /users/{userId} {
+      match /contactInvites/{token} {
+        allow create: if member() && request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly(['name', 'createdAt']) &&
+          validName(request.resource.data.name) && request.resource.data.createdAt == request.time;
+        allow list: if member() && request.auth.uid == userId;
+        allow get: if member() && (request.auth.uid == userId || fresh(resource.data));
+        allow delete: if member() && (request.auth.uid == userId ||
+          (fresh(resource.data) && (exists(contactPath(userId, request.auth.uid)) ||
+            getAfter(contactPath(userId, request.auth.uid)).data.invite == token)));
+      }
+      match /contacts/{other} {
+        function accepted() {
+          let uid = request.auth.uid;
+          let inviter = uid == userId ? other : userId;
+          let data = request.resource.data;
+          let source = invitePath(inviter, data.invite);
+          return (uid == userId || uid == other) && other != userId && unblocked(userId, other) &&
+            data.keys().hasOnly(['name', 'invite']) && validName(data.name) &&
+            fresh(get(source).data) && !existsAfter(source) &&
+            (uid != userId || data.name == get(source).data.name) &&
+            getAfter(contactPath(other, userId)).data.invite == data.invite;
+        }
+        allow list: if member() && request.auth.uid == userId;
+        allow get: if member() && (request.auth.uid == userId ||
+          (request.auth.uid == other && exists(contactPath(other, userId))));
+        allow create: if member() && accepted();
+        allow delete: if member() && (request.auth.uid == userId || request.auth.uid == other)
+          && !existsAfter(contactPath(other, userId));
+      }
+      match /contactBlocks/{other} {
+        allow read, delete: if member() && request.auth.uid == userId;
+        allow create: if member() && request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly(['name']) &&
+          request.resource.data.name == get(contactPath(userId, other)).data.name &&
+          !existsAfter(contactPath(userId, other)) && !existsAfter(contactPath(other, userId));
+      }
+      match /contactDeliveries/{id} {
+        allow read, write: if member() && request.auth.uid == userId;
+      }
       allow read, write: if request.auth != null && request.auth.uid == userId;
+      // Private reports. Review access is through the existing administrative role.
+      match /reports/{id} {
+        allow create: if member() && request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly(['kind', 'other', 'createdAt']) &&
+          request.resource.data.kind == 'contact' && request.resource.data.createdAt == request.time &&
+          exists(contactPath(userId, request.resource.data.other)) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)/contactBlocks/$(request.resource.data.other));
+        allow create: if member() && request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly(['kind', 'text', 'createdAt']) &&
+          request.resource.data.kind == 'ai-reply' &&
+          request.resource.data.text is string && request.resource.data.text.size() > 0 &&
+          request.resource.data.text.size() <= 16000 && request.resource.data.createdAt == request.time;
+        allow read, delete: if member() && request.auth.uid == userId;
+      }
       match /entries/{entryId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow create: if member() && request.auth.uid != userId && exists(contactPath(userId, request.auth.uid)) &&
+          unblocked(userId, request.auth.uid) &&
+          request.resource.data.keys().hasOnly(['text', 'createdAt', 'updatedAt', 'sharedFrom']) &&
+          (!('sharedFrom' in request.resource.data) ||
+            request.resource.data.sharedFrom == get(contactPath(userId, request.auth.uid)).data.name) &&
+          request.resource.data.text is string && request.resource.data.text.size() > 0 &&
+          request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
+        function owner() {
+          return request.auth != null && request.auth.uid == userId;
+        }
+        allow read, delete: if owner();
+        allow create: if owner() && (!('deletedAt' in request.resource.data) ||
+          request.resource.data.deletedAt == null || request.resource.data.keys().hasOnly(['deletedAt']));
+        // Old clients merge a deletion timestamp. Allow that transition, but never
+        // let a stale client put content back on a deleted document.
+        allow update: if owner() && (
+          (resource.data.get('deletedAt', null) == null &&
+            (request.resource.data.get('deletedAt', null) == null ||
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deletedAt']))) ||
+          (request.resource.data.keys().hasOnly(['deletedAt']) && request.resource.data.deletedAt is timestamp)
+        );
       }
       match /devices/{deviceId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;

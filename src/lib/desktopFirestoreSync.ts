@@ -25,8 +25,9 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  runTransaction,
   setDoc,
+  runTransaction,
+  writeBatch,
   startAfter,
   Timestamp,
   where,
@@ -188,6 +189,7 @@ export type SyncIngestRow = {
   createdAt: string;
   theme?: EntryTheme | null;
   record?: unknown;
+  sharedFrom?: string;
 };
 
 /** Exported for tests. Converts Firestore `createdAt` wire shapes to RFC3339 for Rust `ingest_firestore_entries`. */
@@ -238,6 +240,9 @@ function partitionFirestoreSnapshotDocs(
       continue;
     }
     const row: SyncIngestRow = { id: d.id, text, createdAt };
+    if (typeof data.sharedFrom === "string" && data.sharedFrom.trim() && data.sharedFrom.length <= 80) {
+      row.sharedFrom = data.sharedFrom.trim();
+    }
     if (data.record !== undefined) row.record = data.record;
     const theme = parseEntryThemeField(data);
     if (theme !== undefined) {
@@ -1253,12 +1258,19 @@ export async function deleteCloudAccount(confirmIdentity: (user: User) => Promis
     resumeSync = pauseDesktopDeviceSync(user.uid);
     const db = getOrInitFirestore();
 
-    for (const name of ["entries", "user_themes", "devices"]) {
+    for (const name of ["contactInvites", "contacts", "contactDeliveries", "contactBlocks", "reports", "entries", "user_themes", "devices"]) {
       checkUser();
       const snapshot = await getDocsFromServer(collection(db, "users", user.uid, name));
       for (const item of snapshot.docs) {
         checkUser();
-        await deleteDoc(item.ref);
+        if (name === "contacts") {
+          const batch = writeBatch(db);
+          batch.delete(item.ref);
+          batch.delete(doc(db, "users", item.id, "contacts", user.uid));
+          await batch.commit();
+        } else {
+          await deleteDoc(item.ref);
+        }
       }
     }
     checkUser();

@@ -17,6 +17,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import type { Encounter, Fragment, VoiceCapture } from "../../lib/recordApi";
 import { metaStyle, tierStyle } from "../../design/tiers";
 import { clockLabel, durationLabel, fullDateLabel, gutterLabel } from "./format";
+import { thoughtCredit } from "../../lib/thoughtText";
 import { Marked } from "./Marked";
 import { Verb } from "./Verb";
 
@@ -30,7 +31,7 @@ export interface FragmentRowProps {
   gutterOverride?: string;
   /** Words to mark, for Find and for a Return's matched phrase. */
   mark?: string | string[] | null;
-  /** "↳ moment 3 of a line · since march" — only when the fragment is in a line. */
+  /** "↳ thought 3 of a line · since march" — only when the fragment is in a line. */
   lineMeta?: string | null;
 
   active?: boolean;
@@ -128,6 +129,7 @@ export function FragmentRow(props: FragmentRowProps) {
     el.style.height = `${el.scrollHeight}px`;
   }, [editing, props.editText]);
 
+  const credit = thoughtCredit(fragment);
   const hasOwnWords = fragment.body.trim().length > 0;
   const displayText = hasOwnWords
     ? fragment.body
@@ -229,7 +231,7 @@ export function FragmentRow(props: FragmentRowProps) {
             >
               {/* Said on the spot, because this is the one action that changes words. */}
               <span>
-                changes the wording only — the moment keeps its date and the earlier wording
+                edit this thought. its date and earlier wording are kept.
               </span>
               <Verb onClick={() => props.onEditSave?.()} style={{ marginLeft: "auto" }}>⏎ save</Verb>
               <Verb quiet onClick={() => props.onEditCancel?.()}>esc cancel</Verb>
@@ -320,6 +322,7 @@ export function FragmentRow(props: FragmentRowProps) {
               )}
             </div>
 
+            {credit && <div style={{ ...metaStyle(), fontStyle: "italic", color: "var(--live)", marginTop: 5, overflowWrap: "anywhere" }}>{credit}</div>}
             {expanded && moreParagraphs > 0
               ? null
               : moreParagraphs > 0 && (
@@ -501,13 +504,14 @@ function provenanceOf(
   const at = new Date(f.capturedAt);
   const parts: string[] = [];
 
-  if (v) parts.push("voice");
+  if (thoughtCredit(f)) parts.push(thoughtCredit(f)!);
+  else if (v) parts.push("voice");
   else if (e) parts.push(e.sourceApp ? `shared from ${e.sourceApp}` : "a link you typed");
   else if (f.captureMethod === "imported") parts.push("carried over");
   else if (f.captureOrigin === "menubar") parts.push("typed from the menu bar");
   else parts.push(f.captureMethod);
 
-  parts.push(f.captureOrigin === "mobile" ? "your phone" : "this mac");
+  if (!thoughtCredit(f)) parts.push(f.captureOrigin === "mobile" ? "your phone" : "this mac");
   parts.push(`${fullDateLabel(at)} ${clockLabel(at)}`);
   if (f.correctionCount > 0) parts.push("wording corrected");
   else if (f.legacyEditCount > 0) parts.push("edited before the record kept wordings");

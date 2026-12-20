@@ -180,6 +180,7 @@ fn cancel_native_apple_sign_in(app: tauri::AppHandle) -> Result<(), String> {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FirestoreEntryIn {
+    shared_from: Option<String>,
     id: String,
     text: String,
     created_at: String,
@@ -191,6 +192,9 @@ fn ingest_firestore_entries(
     db: tauri::State<Db>,
     entries: Vec<FirestoreEntryIn>,
 ) -> Result<u32, String> {
+    let senders: Vec<_> = entries.iter().filter_map(|row| {
+        row.shared_from.as_ref().map(|name| (row.id.clone(), name.clone()))
+    }).collect();
     let batch: Vec<(String, String, String)> = entries
         .into_iter()
         .map(|e| (e.id, e.text, e.created_at))
@@ -200,10 +204,9 @@ fn ingest_firestore_entries(
         .map_err(|e| e.to_string())?;
     // Anything that just arrived from mobile becomes a fragment, or the Record would
     // silently diverge from the table sync writes into.
-    if let Err(e) = db.project_entries_into_record() {
-        eprintln!("[bridge] projecting ingested entries failed: {e}");
-    }
-    Ok(inserted)
+    db.project_entries_into_record().map_err(|e| e.to_string())?;
+    let attributed = db.apply_contact_senders(&senders).map_err(|e| e.to_string())?;
+    Ok(inserted.max(attributed))
 }
 
 #[tauri::command(async)]

@@ -127,6 +127,27 @@ impl Db {
         Ok(arrived)
     }
 
+    // A previous client may already have imported the body. Backfill its sender once,
+    // leaving corrections, local captures and the original timestamp alone.
+    pub fn apply_contact_senders(&self, senders: &[(String, String)]) -> rusqlite::Result<u32> {
+        if senders.is_empty() { return Ok(0); }
+        let mut conn = self.0.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut changed = 0;
+        for (id, name) in senders {
+            let name = name.trim();
+            if name.is_empty() || name.chars().count() > 80 { continue; }
+            changed += tx.execute(
+                "UPDATE fragments SET capture_method='shared', capture_origin=?2
+                 WHERE id=?1 AND capture_method='imported' AND capture_origin='mobile'
+                   AND removed_at IS NULL",
+                rusqlite::params![id, format!("contact:{name}")],
+            )? as u32;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// Removes a fragment from the Record and from the legacy row sync reads.
     ///
     /// Soft on the Record's side — `removed_at` is set, the material stays — and hard on the
@@ -427,6 +448,22 @@ mod tests {
 
     fn db() -> Db {
         Db::open(PathBuf::from(":memory:")).unwrap()
+    }
+
+    #[test]
+    fn received_author_backfills_once_and_never_relabels_a_local_capture() {
+        let db = db();
+        let local = db.capture_fragment("local", "typed", None).unwrap();
+        db.ingest_firestore_entries(&[("inbox".into(), "tram".into(), "2026-01-01T00:00:00Z".into())]).unwrap();
+        db.project_entries_into_record().unwrap();
+        let senders = vec![("inbox".into(), " Alex ".into()), (local.id.clone(), "Rita".into())];
+        assert_eq!(db.apply_contact_senders(&senders).unwrap(), 1);
+        assert_eq!(db.apply_contact_senders(&senders).unwrap(), 0);
+        let received = db.fragment("inbox").unwrap().unwrap();
+        assert_eq!(received.capture_origin.as_deref(), Some("contact:Alex"));
+        assert_eq!(received.capture_method, "shared");
+        assert_eq!(received.body, "tram");
+        assert_eq!(db.fragment(&local.id).unwrap().unwrap().capture_origin, None);
     }
 
     fn entry(db: &Db, id: &str) -> Option<(String, String)> {

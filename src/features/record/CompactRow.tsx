@@ -16,6 +16,7 @@ import type { CSSProperties } from "react";
 import type { Encounter, Fragment, VoiceCapture } from "../../lib/recordApi";
 import { tierStyle, type Tier } from "../../design/tiers";
 import { durationLabel } from "./format";
+import { thoughtCredit } from "../../lib/thoughtText";
 import { Marked } from "./Marked";
 
 export interface CompactRowProps {
@@ -45,6 +46,7 @@ export function CompactRow({
 
   // A link with no words of its own reads as its title — or, until the title arrives, as
   // the address. Neither is something you wrote, so neither pretends to be.
+  const credit = thoughtCredit(fragment);
   const hasOwnWords = fragment.body.trim().length > 0;
   const text = hasOwnWords
     ? fragment.body
@@ -58,6 +60,7 @@ export function CompactRow({
       data-tier={tier}
       style={style}
     >
+      {credit && <i style={{ color: "var(--live)", fontSize: "var(--size-meta-lg)" }}>{credit} · </i>}
       {voice ? (
         <span
           aria-hidden="true"
