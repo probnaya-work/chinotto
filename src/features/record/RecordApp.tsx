@@ -43,7 +43,7 @@ import { hasGoogleSignIn } from "@/lib/desktopGoogleIdentity";
 import { D0_WINDOW_HOURS, metaStyle } from "../../design/tiers";
 import { suggestContinuation, type ContinuationOffer } from "./continuation";
 import { resolveAnchor, type ParsedAnchor } from "./anchors";
-import { MONTHS, clockLabel, dayLabel, firstLineOf } from "./format";
+import { MONTHS, clockLabel, continuationLabel, dayLabel, firstLineOf } from "./format";
 import { runEnrichmentPass } from "./enrichment";
 import {
   flushSyncTombstoneOutbox,
@@ -1002,7 +1002,7 @@ export function RecordApp() {
         out.set(
           f.id,
           i === 0
-            ? `↳ first thought in a line · continued ${line.length - 1} times`
+            ? `↳ first thought in a line · ${continuationLabel(line.length - 1)}`
             : `↳ thought ${i + 1} of a line · since ${MONTHS[first.getMonth()]} ${first.getFullYear()}`,
         );
       });

@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import type { Fragment } from "../../lib/recordApi";
 import { FragmentRow } from "./FragmentRow";
 import { CompactRow } from "./CompactRow";
+import { continuationLabel } from "./format";
 
 const fragment: Fragment = {
   id: "capture", body: "First\nSecond", capturedAt: "2026-12-20T07:12:00Z",
@@ -18,4 +19,9 @@ it("preserves typed breaks across expanded and compact rows without changing the
     expect(row.textContent).toContain(fragment.body);
     expect(row.style.whiteSpace).toBe(tier === "d1" || tier === "d2" ? "pre-wrap" : "nowrap");
   }
+});
+
+it("uses the singular caption for one continuation", () => {
+  expect(continuationLabel(1)).toBe("continued once");
+  expect(continuationLabel(2)).toBe("continued 2 times");
 });

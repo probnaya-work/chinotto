@@ -129,3 +129,7 @@ export function firstLineOf(body: string): string {
 export function tierLabel(tier: Tier): string {
   return tier === "d1" ? "earlier today" : tier === "d2" ? "yesterday" : "earlier";
 }
+
+export function continuationLabel(count: number): string {
+  return count === 1 ? "continued once" : `continued ${count} times`;
+}
