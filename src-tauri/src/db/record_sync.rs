@@ -222,14 +222,17 @@ impl Db {
             rusqlite::params![commit.body, commit.corrected_at, (before.history.len() + commit.revisions.len()) as i64, before.id])?;
         tx.execute(
             "UPDATE entries SET text = ?1 WHERE id = ?2",
-            rusqlite::params![commit.body.trim(), before.id],
+            rusqlite::params![commit.body, before.id],
         )?;
         if let Some(remote) = &commit.conflict {
             tx.execute(
                 "INSERT INTO wording_conflicts (fragment_id, remote_text, local_text, noticed_at, shows)
                  VALUES (?1, ?2, ?3, ?4, 'local') ON CONFLICT(fragment_id) DO UPDATE SET
                  remote_text = excluded.remote_text, local_text = excluded.local_text,
-                 noticed_at = excluded.noticed_at, resolved_at = NULL",
+                 noticed_at = excluded.noticed_at, shows = 'local', resolved_at = NULL
+                 WHERE wording_conflicts.resolved_at IS NOT NULL
+                    OR wording_conflicts.remote_text <> excluded.remote_text
+                    OR wording_conflicts.local_text <> excluded.local_text",
                 rusqlite::params![before.id, remote, commit.body, chrono::Utc::now().to_rfc3339()])?;
         } else {
             tx.execute(
@@ -322,6 +325,32 @@ mod tests {
     fn db() -> Db {
         Db::open(PathBuf::from(":memory:")).unwrap()
     }
+    #[test]
+    fn repeating_the_same_pair_preserves_discovery_time_and_line_breaks() {
+        let db = db();
+        let mut c: SyncCommit = serde_json::from_value(fixture()["initial"].clone()).unwrap();
+        let id = c.snapshot.id.clone();
+        let body = "paragraph\n";
+        db.ingest_firestore_entries(&[(id.clone(), body.into(), c.snapshot.captured_at.clone())]).unwrap();
+        db.project_entries_into_record().unwrap();
+        c.snapshot = db.record_sync_snapshot(&id).unwrap().unwrap();
+        c.body = body.into();
+        let mut state: serde_json::Value = serde_json::from_str(&c.state).unwrap();
+        let selected = state["selected"].as_str().unwrap().to_string();
+        state["wire"]["wordings"][selected]["body"] = body.into();
+        c.state = state.to_string();
+        c.conflict = Some("other version".into());
+        assert!(db.commit_record_sync(&c).unwrap());
+        let noticed = db.open_wording_conflicts().unwrap()[0].noticed_at.clone();
+        c.snapshot = db.record_sync_snapshot(&id).unwrap().unwrap();
+        c.state.push(' ');
+        assert!(db.commit_record_sync(&c).unwrap());
+        assert_eq!(db.open_wording_conflicts().unwrap()[0].noticed_at, noticed);
+        let conn = db.0.lock().unwrap();
+        let text: String = conn.query_row("SELECT text FROM entries WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        assert_eq!(text, body);
+    }
+
     #[test]
     fn cross_platform_fixture() {
         let db = db();

@@ -77,7 +77,7 @@ impl Db {
              ON CONFLICT(id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at",
             rusqlite::params![
                 fragment_id,
-                body.trim(),
+                body,
                 captured_at,
                 chrono::Utc::now().to_rfc3339()
             ],
@@ -448,6 +448,17 @@ mod tests {
 
     fn db() -> Db {
         Db::open(PathBuf::from(":memory:")).unwrap()
+    }
+
+    #[test]
+    fn legacy_projection_preserves_whitespace_across_ingest_and_mirror() {
+        let db = db();
+        let body = "  earlier wording\n";
+        db.ingest_firestore_entries(&[("inbox".into(), body.into(), "2026-01-01T00:00:00Z".into())]).unwrap();
+        db.project_entries_into_record().unwrap();
+        assert_eq!(db.fragment("inbox").unwrap().unwrap().body, body);
+        db.mirror_fragment_to_entry("inbox").unwrap();
+        assert_eq!(entry(&db, "inbox").unwrap().0, body);
     }
 
     #[test]

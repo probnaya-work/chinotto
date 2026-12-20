@@ -129,6 +129,12 @@ describe.skipIf(process.env.CHINOTTO_SYNC_EMULATOR_TEST !== "1")("Chinotto Sync 
         ]);
       }
 
+      // A stale first-login queue must not overwrite either the selected projection
+      // or the two branches after another client has edited this entry.
+      const beforeReplay = (await getDocFromServer(recordOnOtherDevice)).data();
+      expect(await pushEntryUpsertToFirestore(entry, null, "create", owner.uid)).toBe(true);
+      expect((await getDocFromServer(recordOnOtherDevice)).data()).toEqual(beforeReplay);
+
       await setDoc(doc(otherDb, "users", owner.uid, "devices", "other-device"), { name: "Other device" });
       await setDoc(doc(otherDb, "users", owner.uid, "devices", "desktop"), { revokedAt: new Date() }, { merge: true });
       await vi.waitFor(() => expect(access).toBe("revoked"), { timeout: 5000 });

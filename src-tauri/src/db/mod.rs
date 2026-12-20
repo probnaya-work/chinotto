@@ -374,7 +374,7 @@ impl Db {
             }
             let n = conn.execute(
                 "INSERT OR IGNORE INTO entries (id, text, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-                [id.as_str(), trimmed, created_at.as_str()],
+                [id.as_str(), text.as_str(), created_at.as_str()],
             )?;
             if n > 0 {
                 inserted += 1;

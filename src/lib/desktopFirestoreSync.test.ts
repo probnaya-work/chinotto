@@ -1,4 +1,4 @@
-import { Timestamp } from "firebase/firestore";
+import { Timestamp, runTransaction } from "firebase/firestore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // `deleteCloudAccount` calls through `getOrInitApp`/`getOrInitFirestore`, which otherwise
@@ -16,6 +16,8 @@ vi.mock("firebase/app", () => ({
   initializeApp: vi.fn(() => ({})),
 }));
 
+vi.mock("./syncDevices", () => ({canSyncOnDesktopDevice: () => true, pauseDesktopDeviceSync: () => () => {}}));
+vi.mock("./themeSettings", () => ({isThemesEnabled: () => true}));
 vi.mock("./firebaseConfig", () => ({
   isFirebaseSyncConfigured: () => true,
   getFirebaseWebOptions: () => ({
@@ -39,6 +41,7 @@ vi.mock("firebase/firestore", async (importOriginal) => {
   const actual = await importOriginal<typeof import("firebase/firestore")>();
   return {
     ...actual,
+    runTransaction: vi.fn(),
     initializeFirestore: vi.fn(() => ({})),
     memoryLocalCache: vi.fn(() => ({})),
     collection: (_db: unknown, ...segments: string[]) => ({ __path: segments.join("/") }),
@@ -64,6 +67,7 @@ vi.mock("firebase/firestore", async (importOriginal) => {
 import * as fs from "fs";
 import * as path from "path";
 import {
+  pushEntryUpsertToFirestore,
   deleteCloudAccount,
   isFirestoreSessionAccessLostError,
   normalizeFirestoreCreatedAtForIngest,
@@ -200,5 +204,32 @@ describe("deleteCloudAccount", () => {
 
     await expect(deleteCloudAccount(confirmIdentity)).resolves.toBe(true);
     expect(deleteCallLog.calls).toContain("deleteDoc:users/uid1");
+  });
+});
+
+describe("protecting cloud text from old clients and first-login backfill", () => {
+  const entry = { id:"one",text:"earlier\n",created_at:"2026-11-01T10:00:00Z" };
+  function transaction(data: unknown) {
+    const set = vi.fn();
+    vi.mocked(runTransaction).mockImplementationOnce(async (_db, body) =>
+      body({ get: async () => ({ data: () => data }), set } as unknown as Parameters<typeof body>[0]));
+    return set;
+  }
+  it("only fills missing entries and preserves line endings", async () => {
+    const update = transaction({text:"newer",record:{version:1}});
+    expect(await pushEntryUpsertToFirestore(entry,null,"create","uid1")).toBe(true);
+    expect(update).not.toHaveBeenCalled();
+    const create = transaction(undefined);
+    expect(await pushEntryUpsertToFirestore(entry)).toBe(true);
+    expect(create.mock.calls[0][1].text).toBe(entry.text);
+  });
+  it("never revives a tombstone or replaces text on a theme change", async () => {
+    const removed = transaction({deletedAt:"today"});
+    await pushEntryUpsertToFirestore(entry,null,"theme");
+    expect(removed).not.toHaveBeenCalled();
+    const update = transaction({text:"newer"});
+    await pushEntryUpsertToFirestore(entry,null,"theme");
+    expect(Object.keys(update.mock.calls[0][1]).sort()).toEqual(["theme","updatedAt"]);
+    expect(await pushEntryUpsertToFirestore(entry,null,"create","another")).toBe(false);
   });
 });

@@ -187,3 +187,23 @@ describe('additive Record protocol', () => {
 
 });
 
+
+it('retains both imported wordings on either side until a person chooses one', async () => {
+  for (const [a,b] of [['short','short\nsecond paragraph'],['short\n','short']]) {
+    const left = await prepareRecordSync(base({body:a}), digest);
+    const right = await prepareRecordSync(base({body:b}), digest);
+    for (const [local, other] of [[left,right],[right,left]]) {
+      const current = base({body:local.body,state:local.state});
+      const found = await prepareRecordSync(current, digest, {text:other.body,wire:other.wire});
+      expect(found.body).toBe(local.body);
+      expect(found.conflict).toBe(other.body);
+      const again = await prepareRecordSync({...current,state:found.state}, digest, {text:other.body,wire:other.wire});
+      expect(again.conflict).toBe(other.body);
+      expect(heads(again.wire)).toHaveLength(2);
+      const resolved = await prepareRecordSync({...current,state:again.state,resolvedAt:NEXT}, digest);
+      expect(resolved.conflict).toBeNull();
+      expect(resolved.revisions.map(r=>r.body)).toContain(other.body);
+      expect(heads(mergeRecordWire(resolved.wire,other.wire))).toHaveLength(1);
+    }
+  }
+});

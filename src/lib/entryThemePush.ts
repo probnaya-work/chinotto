@@ -5,7 +5,7 @@ import { isFirebaseSyncConfigured } from "@/lib/firebaseConfig";
 import { pushEntryUpsertToFirestore } from "./desktopFirestoreSync";
 
 /**
- * Push current entry text + optional theme field after local theme assign/classify.
+ * Push only the theme for existing entries after local theme assign/classify.
  * Best-effort; entry create/edit paths still cover text-only retries.
  */
 export async function pushEntryThemeToRemote(entryId: string): Promise<void> {
@@ -20,7 +20,7 @@ export async function pushEntryThemeToRemote(entryId: string): Promise<void> {
     return;
   }
   const theme = await getEntryTheme(entryId);
-  await pushEntryUpsertToFirestore(entry, theme);
+  await pushEntryUpsertToFirestore(entry, theme, "theme");
 }
 
 export function scheduleEntryThemePush(entryId: string): void {

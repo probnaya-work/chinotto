@@ -231,8 +231,8 @@ function partitionFirestoreSnapshotDocs(
       tombstonedIds.push(d.id);
       continue;
     }
-    const text = typeof data.text === "string" ? data.text.trim() : "";
-    if (!text) {
+    const text = typeof data.text === "string" ? data.text : "";
+    if (!text.trim()) {
       continue;
     }
     const createdAt = normalizeFirestoreCreatedAtForIngest(data.createdAt);
@@ -479,14 +479,16 @@ export type FirestoreEntryPush = {
  */
 export async function pushEntryUpsertToFirestore(
   entry: FirestoreEntryPush,
-  theme?: EntryTheme | null
+  theme?: EntryTheme | null,
+  mode: "create" | "theme" = "create",
+  expectedUid?: string,
 ): Promise<boolean> {
   if (!isFirebaseSyncConfigured()) {
     return false;
   }
   const auth = getAuth(getOrInitApp());
   const user = auth.currentUser;
-  if (!user || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
+  if (!user || (expectedUid && expectedUid !== user.uid) || user.isAnonymous || !canSyncOnDesktopDevice(user.uid)) {
     return false;
   }
   const trimmed = entry.text.trim();
@@ -500,7 +502,7 @@ export async function pushEntryUpsertToFirestore(
   const db = getOrInitFirestore();
   const ref = doc(db, "users", user.uid, "entries", entry.id);
   const payload: Record<string, unknown> = {
-    text: trimmed,
+    text: entry.text,
     createdAt: Timestamp.fromMillis(ms),
     updatedAt: serverTimestamp(),
   };
@@ -513,7 +515,13 @@ export async function pushEntryUpsertToFirestore(
       if (auth.currentUser?.uid !== user.uid || !canSyncOnDesktopDevice(user.uid)) {
         throw new Error("Sync session changed");
       }
-      if (current.data()?.deletedAt == null) tx.set(ref, payload, { merge: true });
+      // Never replay the legacy entries table over another client's words.
+      // Authored edits use publishRecordMetadata, which merges history transactionally.
+      const existing = current.data();
+      if (!existing) tx.set(ref, payload, { merge: true });
+      else if (existing.deletedAt == null && mode === "theme" && "theme" in payload) {
+        tx.set(ref, { theme: payload.theme, updatedAt: serverTimestamp() }, { merge: true });
+      }
     });
     return true;
   } catch (e) {
@@ -545,7 +553,7 @@ function markLocalFirestoreUploadDone(uid: string): void {
 }
 
 /**
- * After first sign-in per uid: push all local entries to Firestore so mobile can ingest them.
+ * On first sign-in, fill only missing documents. A backfill is never an edit.
  * Skips tombstone outbox ids; runs after `flushSyncTombstoneOutbox` so deletes win.
  */
 async function runLocalEntriesFirestoreBackfillUpload(
@@ -611,7 +619,7 @@ async function runLocalEntriesFirestoreBackfillUploadInner(
           text: entry.text,
           created_at: entry.created_at,
         },
-        theme
+        theme, "create", uid
       );
       if (!ok) {
         failed += 1;
