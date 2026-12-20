@@ -705,6 +705,14 @@ export function stopVoiceCapture(): Promise<void> {
   return invoke<void>("stop_voice_capture");
 }
 
+export function toggleRecordingPlayback(fragmentId: string): Promise<string | null> {
+  return invoke<string | null>("toggle_recording_playback", { fragmentId });
+}
+
+export function recordingPlaybackStatus(): Promise<string | null> {
+  return invoke<string | null>("recording_playback_status");
+}
+
 /** Explicit discard: the stopped audio is removed and can never return as an orphan. */
 export function discardVoiceRecording(audioPath: string): Promise<void> {
   return invoke<void>("discard_voice_recording", { audioPath });

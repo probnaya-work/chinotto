@@ -3,6 +3,7 @@ mod record_commands;
 mod privacy;
 mod google_oauth;
 mod record_archive;
+mod record_playback;
 mod embeddings;
 mod keywords;
 #[cfg(feature = "direct-distribution")]
@@ -2252,6 +2253,8 @@ pub fn run() {
             retry_transcripts,
             erase_removed_voice,
             record_commands::voice_for,
+            record_playback::toggle_recording_playback,
+            record_playback::recording_playback_status,
             record_commands::mark_audio_missing,
             record_commands::materials_for,
             record_commands::mirror_pending_fragments,

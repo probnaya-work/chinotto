@@ -266,6 +266,7 @@ export function FragmentRow(props: FragmentRowProps) {
                     e.stopPropagation();
                     props.onPlay?.(fragment);
                   }}
+                  aria-label={voice.audioMissing ? "Recording unavailable" : playing ? "Stop recording playback" : "Play recording"}
                   disabled={voice.audioMissing}
                   title={
                     voice.audioMissing

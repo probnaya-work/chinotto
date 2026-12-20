@@ -1,3 +1,4 @@
+import { useRecordingPlayback } from "./useRecordingPlayback";
 /**
  * The Record application shell.
  *
@@ -355,6 +356,7 @@ export function RecordApp() {
   // time — ten times a second while a recording's timer is running.
   const onVoiceCaptured = useCallback(() => void reload(), [reload]);
   const voice = useVoice(onVoiceCaptured);
+  const playback = useRecordingPlayback(setNotice);
 
   useEffect(() => {
     if (voice.notice === "denied") setMicrophone("denied");
@@ -1343,6 +1345,8 @@ export function RecordApp() {
 
             {loaded ? (
               <Record
+                onPlay={playback.play}
+                playingId={playback.playingId}
                 fragments={fragments}
                 held={held}
                 now={now}
@@ -1434,6 +1438,8 @@ export function RecordApp() {
         )}
         {focusId !== null ? (
           <FragmentFocus
+            onPlay={playback.play}
+            playingId={playback.playingId}
             key={focusId}
             syncUid={access === "active" && syncUid ? syncUid : undefined}
             onOpenSync={() => setSurface("sync")}

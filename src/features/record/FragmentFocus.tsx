@@ -52,6 +52,8 @@ export interface FragmentFocusProps {
   blocked?: boolean;
   syncUid?: string;
   onOpenSync?: () => void;
+  onPlay?: (f: Fragment) => void;
+  playingId?: string | null;
   startContinuing?: boolean;
   /** Open with this moment already being corrected, for ⋯ → correct. */
   startCorrecting?: boolean;
@@ -64,6 +66,8 @@ export function FragmentFocus({
   blocked = false,
   syncUid,
   onOpenSync,
+  onPlay,
+  playingId,
   corpus,
   materials,
   onLeave,
@@ -88,7 +92,6 @@ export function FragmentFocus({
   const [draft, setDraft] = useState("");
   const [continueDraft, setContinueDraft] = useState("");
   const [rejected, setRejected] = useState<Set<string>>(() => new Set());
-  const [playing, setPlaying] = useState<string | null>(null);
   /** Same-source and meaning, folded in after the lexical pass so opening never waits. */
   const [assembled, setAssembled] = useState<Trace[] | null>(null);
 
@@ -686,7 +689,8 @@ export function FragmentFocus({
               {voice ? (
                 <button
                   type="button"
-                  onClick={() => setPlaying((p) => (p === f.id ? null : f.id))}
+                  onClick={() => onPlay?.(f)}
+                  aria-label={voice.audioMissing ? "Recording unavailable" : playingId === f.id ? "Stop recording playback" : "Play recording"}
                   disabled={voice.audioMissing}
                   style={{
                     display: "inline-block",
@@ -711,7 +715,7 @@ export function FragmentFocus({
                     fontVariationSettings: "'wdth' 90",
                   }}
                 >
-                  {voice.audioMissing ? "⌀" : playing === f.id ? "■" : "▶"}{" "}
+                  {voice.audioMissing ? "⌀" : playingId === f.id ? "■" : "▶"}{" "}
                   {durationLabel(voice.durationMs / 1000)}
                 </button>
               ) : null}

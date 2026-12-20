@@ -608,6 +608,19 @@ impl Db {
         Ok(true)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn recording_path(&self, fragment_id: &str) -> Result<Option<String>, rusqlite::Error> {
+        let conn = self.0.lock().unwrap();
+        conn.query_row(
+            "SELECT v.audio_path FROM voice_captures v
+             JOIN fragments f ON f.id = v.fragment_id
+             WHERE v.fragment_id = ?1 AND v.audio_missing = 0 AND f.removed_at IS NULL",
+            [fragment_id],
+            |r| r.get(0),
+        )
+        .optional()
+    }
+
     pub fn voice_for(&self, fragment_id: &str) -> Result<Option<VoiceCapture>, rusqlite::Error> {
         let conn = self.0.lock().unwrap();
         conn.query_row(
