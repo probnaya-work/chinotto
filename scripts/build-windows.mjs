@@ -49,16 +49,10 @@ try {
   const config = join(temporaryDirectory, "runtime.json");
   writeFileSync(config, JSON.stringify({ bundle: { resources } }));
   const tauri = fileURLToPath(new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
-  // The configured Windows preview shares the mobile beta's allowance service.
-  const env = { ...process.env };
-  if (env.GITHUB_WORKFLOW === "Windows preview" && env.GITHUB_EVENT_NAME === "workflow_dispatch"
-      && env.VITE_FIREBASE_PROJECT_ID === "chinotto") {
-    env.VITE_CHINOTTO_AI_TESTFLIGHT = "1";
-  }
   const result = spawnSync(process.execPath, [
     tauri, "build", "--target", "x86_64-pc-windows-msvc", "--no-sign", "--config", config,
     "--", "--no-default-features", "--locked",
-  ], { stdio: "inherit", env });
+  ], { stdio: "inherit" });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {

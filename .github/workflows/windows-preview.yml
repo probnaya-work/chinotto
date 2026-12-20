@@ -8,6 +8,11 @@ on:
         description: Build the Windows beta with Chinotto Google Sync
         type: boolean
         default: false
+      candidate_certificate:
+        description: Base64 PEM recipient certificate for encrypted Mac and Windows candidates with production AI
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ !inputs.candidate_certificate }}
       - run: npm ci
       - run: npm run build
       - run: npm run test:ts
@@ -53,12 +59,13 @@ jobs:
       - run: cargo test --locked --no-default-features
         working-directory: src-tauri
       - name: Build local Windows preview
-        if: ${{ !inputs.google_sync_beta }}
+        if: ${{ !inputs.google_sync_beta && !inputs.candidate_certificate }}
         run: npm run build:windows
       - name: Build Windows Google Sync beta
-        if: ${{ inputs.google_sync_beta }}
+        if: ${{ inputs.google_sync_beta || inputs.candidate_certificate }}
         shell: pwsh
         env:
+          VITE_CHINOTTO_AI_TESTFLIGHT: ${{ inputs.candidate_certificate && '0' || '1' }}
           VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -145,12 +152,78 @@ jobs:
             }
           }
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.candidate_certificate }}
         with:
           name: ${{ inputs.google_sync_beta && 'chinotto-windows-x64-google-sync-beta' || 'chinotto-windows-x64-preview' }}
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.candidate_certificate }}
         with:
           name: chinotto-windows-screenshot
           path: ${{ runner.temp }}/Chinotto-Windows.png
           if-no-files-found: warn
+      - name: Encrypt the Windows installer
+        if: ${{ inputs.candidate_certificate }}
+        shell: bash
+        env:
+          RECIPIENT_CERT: ${{ inputs.candidate_certificate }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          [[ ${#files[@]} == 1 ]]
+          bash scripts/encrypt-candidate.sh "${files[0]}" windows.cms
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.candidate_certificate }}
+        with:
+          name: chinotto-windows-encrypted
+          path: windows.cms
+          retention-days: 2
+          if-no-files-found: error
+
+  mac:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_certificate }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - name: Build Mac direct for local signing
+        env:
+          VITE_CHINOTTO_AI_TESTFLIGHT: '0'
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID: ${{ secrets.CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID }}
+          CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET: ${{ secrets.CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$VITE_FIREBASE_PROJECT_ID" = chinotto
+          test -n "$VITE_FIREBASE_API_KEY"
+          test -n "$CHINOTTO_GOOGLE_DESKTOP_CLIENT_ID"
+          test -n "$CHINOTTO_GOOGLE_DESKTOP_CLIENT_SECRET"
+          CI=false ./node_modules/.bin/tauri build --features direct-distribution \
+            --config src-tauri/tauri.direct-build.json --bundles app --no-sign \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+          ditto -c -k --keepParent src-tauri/target/release/bundle/macos/Chinotto.app "$RUNNER_TEMP/Chinotto.zip"
+      - name: Encrypt the Mac application
+        env:
+          RECIPIENT_CERT: ${{ inputs.candidate_certificate }}
+        run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
+          bash scripts/encrypt-candidate.sh "$RUNNER_TEMP/Chinotto.zip" mac.cms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chinotto-mac-encrypted
+          path: mac.cms
+          retention-days: 2
+          if-no-files-found: error
