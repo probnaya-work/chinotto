@@ -62,6 +62,30 @@ describe("Sync", () => {
     expect(onCancelSignIn).toHaveBeenCalledOnce();
   });
 
+  it("keeps the same wave through sign-in, device verification and first load", () => {
+    const { rerender } = render(<Sync {...props({ state: "connecting" })} />);
+    const bars = () => Array.from(screen.getByRole("status").querySelectorAll(".chinotto-rec-bar"));
+    const wave = bars();
+    expect(wave).toHaveLength(9);
+    for (const step of [
+      { state: "checking", title: "verifying this device…" },
+      { state: "on", recordSync: "loading", title: "loading your record…" },
+    ] as const) {
+      rerender(<Sync {...props(step)} />);
+      expect(screen.getByRole("status")).toHaveTextContent(step.title);
+      const current = bars();
+      wave.forEach((bar, i) => expect(current[i]).toBe(bar));
+    }
+    rerender(<Sync {...props({ state: "on" })} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("stops the wave while device verification waits for the network", () => {
+    const { container } = render(<Sync {...props({ state: "checking", offline: true })} />);
+    expect(screen.getByText("waiting for a connection.")).toBeInTheDocument();
+    expect(container.querySelector(".chinotto-rec-bar")).toBeNull();
+  });
+
   it("shows the actual sign-in failure instead of inventing an expired session", () => {
     render(<Sync {...props({ state: "error", errorMessage: "The network went away." })} />);
 

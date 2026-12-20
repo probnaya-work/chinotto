@@ -17,7 +17,7 @@ import { clockLabel, dayLabel } from "./format";
 import type { SyncDevice } from "../../lib/syncDevices";
 import type { WordingConflict } from "../../lib/recordApi";
 import { DESKTOP_DEVICE } from "../../lib/desktopPlatform";
-import { RecordSyncProgress, SyncPulse, type RecordSyncState } from "./RecordSyncProgress";
+import { RecordSyncProgress, SyncActivity, type RecordSyncState } from "./RecordSyncProgress";
 import { ShareThought } from "./ShareThought";
 import "./thoughtActions.css";
 import { Verb } from "./Verb";
@@ -75,7 +75,14 @@ export function Sync(props: SyncProps) {
 
   const pendingPhrase =
     props.pending === 1 ? "1 thought is" : `${props.pending} thoughts are`;
-  const recordLoading = props.state === "on" && props.recordSync === "loading" && props.onRetryRecordSync;
+  const recordLoading = props.state === "on" && props.recordSync === "loading";
+  const activity = props.state === "connecting"
+    ? { title: `connecting ${DESKTOP_DEVICE}…`, hint: "finish signing in to sync the record." }
+    : props.state === "checking" && !props.offline
+      ? { title: "verifying this device…", hint: "you can keep writing." }
+      : recordLoading
+        ? { title: "loading your record…", hint: "you can keep writing." }
+        : null;
 
   return (
     <div>
@@ -155,28 +162,23 @@ export function Sync(props: SyncProps) {
           </>
         ) : null}
 
-        {props.state === "checking" || props.state === "revoked" ? (
+        {activity && <SyncActivity {...activity} />}
+
+        {props.state === "revoked" || (props.state === "checking" && props.offline) ? (
           <>
-            <Head>{props.state === "revoked" ? "this device was removed." : "waiting to verify this device."}</Head>
+            <Head>{props.state === "revoked" ? "this device was removed." : "waiting for a connection."}</Head>
             <Secondary>your Record stays on {DESKTOP_DEVICE}. You can still capture and find.</Secondary>
-            <Verb quiet onClick={props.onStopSyncing}>sign out on {DESKTOP_DEVICE}</Verb>
           </>
+        ) : null}
+        {props.state === "checking" || props.state === "revoked" ? (
+          <Verb quiet onClick={props.onStopSyncing}>sign out on {DESKTOP_DEVICE}</Verb>
         ) : null}
 
         {props.state === "connecting" ? (
-          <>
-            <div style={{ display: "flex", alignItems: "center", gap: "22px" }}>
-              <SyncPulse />
-              <Head>connecting {DESKTOP_DEVICE}…</Head>
-            </div>
-            <Secondary>finish signing in to sync the record.</Secondary>
-            <div>
-              <Verb quiet onClick={props.onCancelSignIn}>cancel and try again</Verb>
-            </div>
-          </>
+          <div>
+            <Verb quiet onClick={props.onCancelSignIn}>cancel and try again</Verb>
+          </div>
         ) : null}
-
-        {recordLoading ? <RecordSyncProgress state="loading" onRetry={recordLoading} prominent /> : null}
 
         {props.state === "on" && !recordLoading ? (
           <>

@@ -3,7 +3,7 @@ import { Verb } from "./Verb";
 
 export type RecordSyncState = "loading" | "offline" | "failed";
 
-export function SyncPulse({ height = 24 }: { height?: number }) {
+function SyncPulse({ height }: { height: number }) {
   return (
     <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", gap: "3px", height }}>
       {["0.9s", "1.1s", "0.7s"].map((duration) => (
@@ -26,31 +26,33 @@ const message: Record<RecordSyncState, string> = {
 
 const waveHeights = [12, 19, 28, 37, 43, 37, 28, 19, 12];
 
+// Keep the same wave mounted from browser sign-in through the first Record read.
+export function SyncActivity({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div role="status" aria-atomic="true" style={{ display: "grid", justifyItems: "start", gap: "10px" }}>
+      <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", height: 56, gap: 6 }}>
+        {waveHeights.map((height, index) => (
+          <span key={index} className="chinotto-rec-bar" style={{
+            width: 4,
+            height,
+            background: "var(--live)",
+            animation: `chinotto-rec 1.65s ease-in-out ${index * -0.13}s infinite`,
+          }} />
+        ))}
+      </span>
+      <span style={{ fontSize: "var(--size-utility-head)", lineHeight: 1.24, color: "var(--ink)" }}>
+        {title}
+      </span>
+      <span style={metaStyle("var(--size-utility-2)")}>{hint}</span>
+    </div>
+  );
+}
+
 export function RecordSyncProgress({ state, onRetry, prominent = false }: {
   state: RecordSyncState;
   onRetry: () => void;
   prominent?: boolean;
 }) {
-  if (state === "loading" && prominent) {
-    return (
-      <div role="status" style={{ display: "grid", justifyItems: "start", gap: "10px" }}>
-        <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", height: 56, gap: 6 }}>
-          {waveHeights.map((height, index) => (
-            <span key={index} className="chinotto-rec-bar" style={{
-              width: 4,
-              height,
-              background: "var(--live)",
-              animation: `chinotto-rec 1.65s ease-in-out ${index * -0.13}s infinite`,
-            }} />
-          ))}
-        </span>
-        <span style={{ fontSize: "var(--size-utility-head)", lineHeight: 1.24, color: "var(--ink)" }}>
-          {message.loading}
-        </span>
-        <span style={metaStyle("var(--size-utility-2)")}>you can keep writing.</span>
-      </div>
-    );
-  }
   const textStyle = prominent ? {
     fontSize: "var(--size-utility-head)",
     lineHeight: 1.24,
