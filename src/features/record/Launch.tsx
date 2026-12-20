@@ -9,11 +9,9 @@
  * The animation is the identity rather than decoration. The three moments arrive out of the
  * record — the near one first and fast, the far one last and slow — and the ring closes
  * around them once they are in place. Then the word rises out of its clip. Leaving, the dots
- * fall back the way they came, the ring opens, the word lifts, and the record rises
- * underneath.
+ * fall back the way they came, the ring opens, and the word lifts.
  *
- * Before the record resolves the lockup is rendered invisible but already centred, so
- * nothing flashes at the top of the window and nothing moves when it appears.
+ * The mark is visible from the first render, including while device protection loads.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -57,37 +55,31 @@ function prefersReducedMotion(): boolean {
 /**
  * Drives the launch state.
  *
- * `ready` is the record having resolved — not a timer. Everything downstream keys off that,
- * which is what keeps a slow first read from being made slower.
+ * `ready` means the first usable surface is available: the Record or capture with private
+ * reading locked. Once the exit starts, privacy changes no longer affect the launch phase.
  */
-export function useLaunch(ready: boolean, skip = false): LaunchPhase {
-  const [phase, setPhase] = useState<LaunchPhase>(skip ? "done" : "mark");
+export function useLaunch(ready: boolean): LaunchPhase {
+  const [phase, setPhase] = useState<LaunchPhase>("mark");
   const startedAt = useRef(Date.now());
-  const armed = useRef(false);
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   useEffect(() => {
-    if (skip || !ready || armed.current) return;
-    armed.current = true;
-
+    if (phase !== "mark" || !ready) return;
     const reduced = prefersReducedMotion();
     const hold = launchHoldMs(Date.now() - startedAt.current, reduced);
-    const exit = launchExitMs(reduced);
+    const timer = setTimeout(() => setPhase("leaving"), hold);
+    return () => clearTimeout(timer);
+  }, [phase, ready]);
 
-    const a = setTimeout(() => {
-      setPhase("leaving");
-      const b = setTimeout(() => setPhase("done"), exit);
-      timers.current.push(b);
-    }, hold);
-    timers.current.push(a);
-  }, [ready, skip]);
-
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+  useEffect(() => {
+    if (phase !== "leaving") return;
+    const timer = setTimeout(() => setPhase("done"), launchExitMs(prefersReducedMotion()));
+    return () => clearTimeout(timer);
+  }, [phase]);
 
   return phase;
 }
 
-export function Launch({ phase, visible }: { phase: LaunchPhase; visible: boolean }) {
+export function Launch({ phase }: { phase: LaunchPhase }) {
   if (phase === "done") return null;
   const leaving = phase === "leaving";
   const reduced = prefersReducedMotion();
@@ -104,7 +96,7 @@ export function Launch({ phase, visible }: { phase: LaunchPhase; visible: boolea
 
   return (
     <div
-      aria-hidden={!visible || undefined}
+      aria-hidden={leaving || undefined}
       style={{
         position: "fixed",
         inset: 0,
@@ -115,11 +107,7 @@ export function Launch({ phase, visible }: { phase: LaunchPhase; visible: boolea
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        // A locked Record displays its own controls while the launch layer stays invisible.
-        pointerEvents: visible && !leaving ? "auto" : "none",
-        // Invisible but already centred until the record resolves: nothing flashes, and
-        // nothing moves into place when it appears.
-        opacity: visible ? 1 : 0,
+        pointerEvents: leaving ? "none" : "auto",
       }}
     >
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>

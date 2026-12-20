@@ -304,11 +304,7 @@ export function RecordApp() {
     go();
   }, []);
 
-  /**
-   * Launch holds only for what is left of its window after the record has loaded, so a
-   * slow first read is never made slower. `loaded` is the real signal, not a timer.
-   */
-  const launch = useLaunch(loaded);
+  const launch = useLaunch(protection.ready && (locked || loaded));
 
   const isFind = input.startsWith("/");
   const query = isFind ? input.slice(1).trim().toLowerCase() : "";
@@ -1043,12 +1039,10 @@ export function RecordApp() {
           maxWidth: "var(--column-width)",
           display: "flex",
           flexDirection: "column",
-          // The record rises into place underneath the lockup as it goes, rather than
-          // being revealed by it. One gesture, not two.
-          animation: launch === "mark" ? "none" : "chinotto-rise 0.6s ease-out both",
+          animation: launch === "done" ? "chinotto-rise 0.6s ease-out both" : undefined,
         }}
       >
-        {locked ? <LockedRecord protection={protection} words={captureInput} onWords={setCaptureInput} capture={handleLeave}
+        {launch !== "done" ? null : locked ? <LockedRecord protection={protection} words={captureInput} onWords={setCaptureInput} capture={handleLeave}
           voice={{ onStartSpeaking: IS_WINDOWS ? undefined : () => void voice.start(), onReleaseSpeaking: voice.stop,
             speaking: voice.recording, speakingLocked: voice.locked, speakingSeconds: voice.seconds,
             onFinishSpeaking: voice.finish, transcript: voice.transcript }} /> : surface === "sync" ? (
@@ -1436,7 +1430,7 @@ export function RecordApp() {
         ) : (
           null
         )}
-        {focusId !== null ? (
+        {launch === "done" && focusId !== null ? (
           <FragmentFocus
             onPlay={playback.play}
             playingId={playback.playingId}
@@ -1513,7 +1507,7 @@ export function RecordApp() {
         </div>
       ) : null}
 
-      <Launch phase={launch} visible={loaded && !locked} />
+      <Launch phase={launch} />
     </div>
   );
 }

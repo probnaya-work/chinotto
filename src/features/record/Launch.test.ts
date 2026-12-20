@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { createElement } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   Launch,
   LAUNCH_EXIT_MS,
@@ -9,18 +9,40 @@ import {
   LAUNCH_HOLD_REDUCED_MS,
   launchExitMs,
   launchHoldMs,
+  useLaunch,
 } from "./Launch";
 
-it("keeps the invisible launch layer out of the locked Record's input path", () => {
-  const { container, rerender } = render(createElement(Launch, { phase: "mark", visible: false }));
-  expect(container.firstElementChild).toHaveStyle({ pointerEvents: "none" });
-  expect(screen.queryByRole("img", { name: "Chinotto" })).toBeNull();
-
-  rerender(createElement(Launch, { phase: "mark", visible: true }));
+it("shows the launch mark first and removes it after handing off to the app", () => {
+  const { container, rerender } = render(createElement(Launch, { phase: "mark" }));
+  expect(screen.getByRole("img", { name: "Chinotto" })).toBeInTheDocument();
   expect(container.firstElementChild).toHaveStyle({ pointerEvents: "auto" });
 
-  rerender(createElement(Launch, { phase: "leaving", visible: true }));
+  rerender(createElement(Launch, { phase: "leaving" }));
   expect(container.firstElementChild).toHaveStyle({ pointerEvents: "none" });
+
+  rerender(createElement(Launch, { phase: "done" }));
+  expect(container).toBeEmptyDOMElement();
+});
+
+it("does not replay the launch when the first usable surface changes after launch", () => {
+  vi.useFakeTimers();
+  try {
+    const { result, rerender, unmount } = renderHook(({ ready }) => useLaunch(ready), {
+      initialProps: { ready: false },
+    });
+    expect(result.current).toBe("mark");
+    rerender({ ready: true });
+    act(() => vi.advanceTimersByTime(LAUNCH_HOLD_MS));
+    expect(result.current).toBe("leaving");
+    rerender({ ready: false });
+    act(() => vi.advanceTimersByTime(LAUNCH_EXIT_MS));
+    expect(result.current).toBe("done");
+    rerender({ ready: true });
+    expect(result.current).toBe("done");
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("the launch hold", () => {
