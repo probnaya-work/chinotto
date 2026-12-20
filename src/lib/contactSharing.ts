@@ -1,5 +1,5 @@
 import {
-  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, onSnapshot,
+  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, onSnapshot, orderBy, query, where,
   runTransaction, serverTimestamp, setDoc, writeBatch, type Firestore,
 } from 'firebase/firestore';
 
@@ -43,11 +43,51 @@ function contactName(value: string) {
   return name;
 }
 
+function contactRow(row: { id: string; get(key: string): unknown }): Contact {
+  return { uid: row.id, name: String(row.get('name')), invitationToken: String(row.get('invite') ?? '') };
+}
+
+function byName(a: Contact, b: Contact) {
+  return a.name.localeCompare(b.name);
+}
+
 export function watchContacts(db: Firestore, uid: string, receive: (people: Contact[]) => void, failed: () => void) {
-  return onSnapshot(collection(db, 'users', uid, 'contacts'), snap => {
-    receive(snap.docs.map(row => ({ uid: row.id, name: String(row.get('name')), invitationToken: row.get('invite') }))
-      .sort((a, b) => a.name.localeCompare(b.name)));
-  }, failed);
+  const ref = collection(db, 'users', uid, 'contacts');
+  let revision = 0;
+  let refreshing = false;
+  const stop = onSnapshot(ref, { includeMetadataChanges: true }, snap => {
+    if (snap.metadata.fromCache && snap.empty && !snap.metadata.hasPendingWrites) return;
+    revision++;
+    receive(snap.docs.map(contactRow).sort(byName));
+  }, () => { revision++; failed(); });
+
+  // Refresh independently of the live query when returning from the invitation message.
+  function refresh() {
+    if (document.hidden || refreshing) return;
+    const start = revision;
+    refreshing = true;
+    void getDocsFromServer(query(ref, orderBy('name'))).then(snap => {
+      if (start === revision) receive(snap.docs.map(contactRow).sort(byName));
+    }).catch(() => {
+      // A transient refresh failure must not discard the listener’s last good snapshot.
+    }).finally(() => { refreshing = false; });
+  }
+  window.addEventListener('focus', refresh);
+  document.addEventListener('visibilitychange', refresh);
+  return () => {
+    revision++;
+    stop();
+    window.removeEventListener('focus', refresh);
+    document.removeEventListener('visibilitychange', refresh);
+  };
+}
+
+// A single-use invitation can produce at most one contact. Fetch just that row
+// while the sender is waiting, even if the desktop watch stream is buffered.
+export async function acceptedContact(db: Firestore, uid: string, token: string) {
+  const ref = collection(db, 'users', uid, 'contacts');
+  const result = await getDocsFromServer(query(ref, where('invite', '==', token)));
+  return result.empty ? null : contactRow(result.docs[0]);
 }
 
 export async function inviteContact(db: Firestore, uid: string, name: string, token: string) {

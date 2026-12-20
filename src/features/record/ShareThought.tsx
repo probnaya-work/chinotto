@@ -46,6 +46,42 @@ export function ShareThought({ uid, entry, close }: Props) {
     setError("Couldn’t load your contacts. Check Sync and try again.");
   }), [db, uid, retry]);
 
+  const pendingToken = link ? sharing.parseInvitation(link).token : undefined;
+  const connected = pendingToken ? people?.find(p => p.invitationToken === pendingToken) : undefined;
+  useEffect(() => {
+    if (!connected) return;
+    setLink("");
+    if (step === "link" || step === "people") {
+      setStep("people");
+      setNotice(connected.name + " is in your contacts.");
+    }
+  }, [connected, step]);
+
+  useEffect(() => {
+    if (!pendingToken || connected) return;
+    let stopped = false;
+    let pending = false;
+    let tries = 0;
+    async function check() {
+      if (document.hidden || pending || !pendingToken || !canSyncOnDesktopDevice(uid)) return;
+      pending = true;
+      try {
+        const match = await sharing.acceptedContact(db, uid, pendingToken);
+        if (!stopped && match) {
+          setPeople(current => [...(current ?? []).filter(p => p.uid !== match.uid), match]
+            .sort((a, b) => a.name.localeCompare(b.name)));
+        }
+      } catch {
+        // Keep the subscription active when the server is temporarily unreachable.
+      } finally { pending = false; }
+    }
+    const timer = window.setInterval(() => {
+      if (++tries >= 20) window.clearInterval(timer);
+      void check();
+    }, 3000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [db, uid, pendingToken, connected]);
+
   function go(next: Step) {
     setError("");
     setNotice("");
