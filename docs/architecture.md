@@ -55,3 +55,15 @@ are transactional and preceded by a consistent recovery copy. Original audio is 
 verified and journaled independently; startup cleans interrupted installs before orphan audio
 recovery. Imports preserve the durable model and regenerate local paths/indexes. See the
 [archive contract](record-archive.md) for bounds, merge policy and compatibility.
+
+## Actions on an open thought
+
+The focused moment supplies the only text for contact delivery and for Ask with AI.
+An authenticated, active device is required. Contact delivery uses the mobile Firestore
+transaction and deterministic receipt. On ingest, an imported fragment can acquire a
+contact name in its existing capture origin without changing the legacy entry or its text.
+An AI answer stays in the panel until explicitly saved as a dated continuation.
+The Firebase callable in europe-west1 supplies the allowance. For the isolated beta set
+`VITE_CHINOTTO_AI_TESTFLIGHT=1` to use `askThoughtTestFlight`. Direct and Mac App Store
+builds otherwise use `askThought` and require server support for allowance checks.
+No subscription checkout is implemented in the desktop app.

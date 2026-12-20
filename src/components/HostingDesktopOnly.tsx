@@ -25,8 +25,7 @@ export function HostingDesktopOnly() {
       }}
     >
       <p style={{ margin: "0 0 1rem", maxWidth: "24rem" }}>
-        Chinotto is a Mac app; your entries stay in the local database on your Mac. This site is
-        only used for a short sign-in step from the app, not a full web version.
+        This page completes sign-in for the Chinotto desktop app. Open Chinotto to see your Record.
       </p>
       <p style={{ margin: "0 0 0.75rem", maxWidth: "24rem" }}>
         <a href={CHINOTTO_MAC_APP_STORE_URL} style={{ color: "#7dd3fc", textDecoration: "underline" }}>

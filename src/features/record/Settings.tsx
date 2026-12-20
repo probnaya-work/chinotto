@@ -314,7 +314,7 @@ export function Settings(props: SettingsProps) {
                 export it ›
               </Verb>{" "}
               <span style={{ color: "var(--meta)" }}>
-                text, history and original audio, zipped. {props.exportNote}
+                text, history and original audio. anyone with the ZIP can read it. restored text syncs if sync is on. {props.exportNote}
               </span>
             </div>
             {props.restoreContent}
@@ -331,7 +331,7 @@ export function Settings(props: SettingsProps) {
           <Stack>
             <div>
               local by default. optional sync stores words, dates, lines and wording history
-              in the cloud for your signed-in devices. original recordings stay on the device that captured them.
+              in the cloud for your signed-in devices. original audio stays out of sync. sharing a link makes a separate copy available to anyone with it until expiry or revocation.
             </div>
             <div>
               anonymous usage · <Key>{props.analyticsOn ? "on" : "off"}</Key> ·{" "}
@@ -339,13 +339,14 @@ export function Settings(props: SettingsProps) {
                 {props.analyticsOn ? "turn off" : "turn on"}
               </Verb>{" "}
               · <Verb onClick={() => setPrivacyOpen((o) => !o)}>
-                {privacyOpen ? "hide" : "what is sent?"}
+                {privacyOpen ? "hide" : "what usage data is sent?"}
               </Verb>
             </div>
+            <div><Verb onClick={() => void openUrl("https://getchinotto.app/privacy")}>privacy policy ›</Verb></div>
             {privacyOpen ? (
               <Secondary>
-                only event names and counts — “fragment left”, “find used · 12 results”. never
-                the words, never what you searched for, never anything that identifies you.
+                actions and counts, device language, screen size, app version and a temporary session ID.
+                your words, searches and account details are excluded.
                 off unless you turn it on.
               </Secondary>
             ) : null}
@@ -396,8 +397,8 @@ export function Settings(props: SettingsProps) {
                   }}
                 >
                   <span>
-                    the copy of the record in the cloud goes, for good. the record on {DESKTOP_DEVICE}
-                    and on your phone stays here. {props.googleAccount
+                    your cloud Record and contacts will be deleted. local copies on {DESKTOP_DEVICE}
+                    and other devices, exports and copies sent to others stay. cancel subscriptions separately in your store. {props.googleAccount
                       ? "Google will ask you to sign in once more."
                       : "Apple will ask you to sign in once more."}
                   </span>
