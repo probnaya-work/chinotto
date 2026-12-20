@@ -25,6 +25,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  runTransaction,
   setDoc,
   startAfter,
   Timestamp,
@@ -502,7 +503,13 @@ export async function pushEntryUpsertToFirestore(
     payload.theme = theme == null ? null : toFirestoreEntryThemeWire(theme);
   }
   try {
-    await setDoc(ref, payload, { merge: true });
+    await runTransaction(db, async tx => {
+      const current = await tx.get(ref);
+      if (auth.currentUser?.uid !== user.uid || !canSyncOnDesktopDevice(user.uid)) {
+        throw new Error("Sync session changed");
+      }
+      if (current.data()?.deletedAt == null) tx.set(ref, payload, { merge: true });
+    });
     return true;
   } catch (e) {
     if (isFirestoreSessionAccessLostError(e)) {
@@ -680,7 +687,7 @@ const TOMBSTONE_UNDO_SECS = 8;
 
 /**
  * Flush pending `{ op: "tombstone", entryId }` rows to Firestore with `deletedAt: serverTimestamp()`.
- * Idempotent: `setDoc` + merge on an already-tombstoned doc is allowed.
+ * Replace the whole document so no text, history, links or sender name remain.
  *
  * Tombstones younger than eight seconds are skipped so `bring back` can still reach other
  * devices. Remaining young rows schedule another flush when they become due.
@@ -700,7 +707,7 @@ export async function flushSyncTombstoneOutbox(): Promise<void> {
     if (!canSyncOnDesktopDevice(user.uid)) return;
     const ref = doc(db, "users", user.uid, "entries", entryId);
     try {
-      await setDoc(ref, { deletedAt: serverTimestamp() }, { merge: true });
+      await setDoc(ref, { deletedAt: serverTimestamp() });
       await removeSyncTombstoneOutbox(entryId);
     } catch (e) {
       if (isFirestoreSessionAccessLostError(e)) {
