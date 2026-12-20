@@ -134,10 +134,11 @@ export function FragmentRow(props: FragmentRowProps) {
   const displayText = hasOwnWords
     ? fragment.body
     : (encounter?.title ?? encounter?.urlRaw ?? fragment.body);
-  const paragraphs = displayText.split(/\n\n+/);
+  const paragraphs = displayText.split(/\r?\n(?:\r?\n)+/);
   const moreParagraphs = paragraphs.length - 1;
   const bodyStyle: CSSProperties = {
     ...tierStyle("d0"),
+    whiteSpace: "pre-wrap",
     cursor: "pointer",
     display: "inline-block",
     maxWidth: "100%",
@@ -251,6 +252,7 @@ export function FragmentRow(props: FragmentRowProps) {
                   lineHeight: 1.3,
                   marginBottom: "10px",
                   cursor: "pointer",
+                  whiteSpace: "pre-wrap",
                   textWrap: "pretty",
                 }}
               >

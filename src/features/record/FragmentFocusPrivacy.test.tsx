@@ -37,3 +37,13 @@ it('keeps the correction-history action readable and opens the earlier wording',
   fireEvent.click(action);
   expect(await screen.findByText('earlier wording · first authored version')).toBeInTheDocument();
 });
+
+it("keeps manual line breaks and blank lines in an open thought", async () => {
+  const body = "One\nTwo\n\nThree";
+  const line = await api.lineFor('f1');
+  vi.mocked(api.lineFor).mockResolvedValueOnce(line.map(m => ({...m,fragment:{...m.fragment,body}})));
+  render(<FragmentFocus {...props}/>);
+  const text = await screen.findByText("One Two Three");
+  expect(text.textContent).toBe(body);
+  expect(text).toHaveStyle({ whiteSpace: "pre-wrap" });
+});

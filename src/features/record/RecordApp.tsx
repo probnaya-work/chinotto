@@ -1312,7 +1312,7 @@ export function RecordApp() {
                         </span>
                         <div
                           onClick={() => handleOpen(g.fragment)}
-                          style={{ flex: 1, cursor: "pointer" }}
+                          style={{ flex: 1, cursor: "pointer", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
                         >
                           {g.fragment.body}
                         </div>

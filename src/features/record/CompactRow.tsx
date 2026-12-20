@@ -39,6 +39,7 @@ export function CompactRow({
 }: CompactRowProps) {
   const style: CSSProperties = {
     ...tierStyle(tier),
+    ...(tier === "d1" || tier === "d2" ? { whiteSpace: "pre-wrap" } : {}),
     cursor: "pointer",
     transition: "color 180ms ease-out",
     ...(voice ? { fontStyle: "italic" } : null),
@@ -90,7 +91,7 @@ export function CompactRow({
           {voice.transcriptState === "failed" ? "not transcribed" : "listening back…"}
         </span>
       ) : (
-        <Marked text={text.replace(/\n+/g, " ")} mark={mark} />
+        <Marked text={text} mark={mark} />
       )}
       {encounter?.domain && hasOwnWords ? (
         <span style={{ color: "var(--meta)" }}> {encounter.domain}</span>

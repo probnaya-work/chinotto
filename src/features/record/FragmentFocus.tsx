@@ -656,6 +656,7 @@ export function FragmentFocus({
                   fontSize: "20px",
                   lineHeight: 1.3,
                   marginBottom: "10px",
+                  whiteSpace: "pre-wrap",
                   textWrap: "pretty",
                 }}
               >
@@ -719,15 +720,7 @@ export function FragmentFocus({
                   {durationLabel(voice.durationMs / 1000)}
                 </button>
               ) : null}
-              {f.body.split(/\n\n+/).map((para, i) =>
-                i === 0 ? (
-                  <span key={i}>{para}</span>
-                ) : (
-                  <div key={i} style={{ marginTop: "12px" }}>
-                    {para}
-                  </div>
-                ),
-              )}
+              <span style={{ whiteSpace: "pre-wrap" }}>{f.body}</span>
             </div>
 
             {encounter ? (

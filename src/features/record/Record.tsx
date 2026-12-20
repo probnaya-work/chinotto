@@ -387,7 +387,7 @@ export function Record(props: RecordProps) {
                   background: "var(--rule)",
                 }}
               />
-              <span style={{ cursor: "pointer" }} onClick={() => props.onOpen(f)}>
+              <span style={{ cursor: "pointer", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} onClick={() => props.onOpen(f)}>
                 {f.body}
               </span>
               <span style={{ ...metaStyle(), display: "block", marginTop: "4px" }}>
