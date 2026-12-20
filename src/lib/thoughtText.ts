@@ -22,20 +22,21 @@ export function webSource(value: string) {
 function contextField(value: string) {
   const text = withoutInvitations(value.trim()).replace(/https?:\/\/[^\s]+/gi, url =>
     webSource(url) ?? '[private link removed]');
-  if (text.length <= CONTEXT_FIELD_LIMIT) return text;
-  return `${text.slice(0, CONTEXT_FIELD_LIMIT).replace(/[\uD800-\uDBFF]$/u, '')}\n[…]`;
+  if (text.length <= CONTEXT_FIELD_LIMIT) return { text, shortened: false };
+  return { text: `${text.slice(0, CONTEXT_FIELD_LIMIT).replace(/[\uD800-\uDBFF]$/u, '')}\n[…]`, shortened: true };
 }
 
 
 export function thoughtContext(f: Fragment, encounter?: Encounter, includeSource = false) {
   const raw = f.body.trim();
   const source = webSource(encounter?.urlRaw || raw);
-  const words = raw === encounter?.urlRaw || /^https?:\/\/\S+$/i.test(raw) ? '' : contextField(raw);
+  const words = raw === encounter?.urlRaw || /^https?:\/\/\S+$/i.test(raw) ? null : contextField(raw);
   const quote = contextField(encounter?.selectedText ?? '');
   const label = f.captureOrigin === 'ai-reply' ? 'Saved AI reply' : f.captureMethod === 'shared' ? 'Saved text' : 'My thought';
   return {
     source,
-    context: [quote && 'Saved quotation:\n' + quote, words && label + ':\n' + words,
+    shortened: quote.shortened || !!words?.shortened,
+    context: [quote.text && 'Saved quotation:\n' + quote.text, words?.text && label + ':\n' + words.text,
       includeSource && source && 'Source link:\n' + source].filter(Boolean).join('\n\n'),
   };
 }

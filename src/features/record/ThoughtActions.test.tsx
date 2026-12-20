@@ -31,6 +31,8 @@ it("keeps the reply out of the Record until explicitly saved, even on the last q
   vi.mocked(askThought).mockResolvedValueOnce({answer:"Keep the pause.",truncated:false,allowance:{...limit,remaining:0}});
   render(<ThoughtDetail {...props} active="ask"/>);
   await screen.findByText(/1 free question/);
+  expect(screen.queryByText(/review text/i)).toBeNull();
+  expect(screen.getByText(/Only this thought and your question/)).toBeInTheDocument();
   const input = screen.getByLabelText("Question for AI");
   fireEvent.change(input, {target:{value:link}});
   expect(screen.getByText("send to Google Gemini")).toBeDisabled();
@@ -57,4 +59,13 @@ it("requires a connected profile before opening contacts", () => {
   render(<ThoughtDetail {...props} active="share" uid={undefined} openSync={openSync}/>);
   fireEvent.click(screen.getByText(/open sync/));
   expect(openSync).toHaveBeenCalledOnce();
+});
+
+it("warns about truncation without repeating the thought in a disclosure", async () => {
+  vi.mocked(questionAllowance).mockResolvedValueOnce(limit);
+  const body = "word ".repeat(1700);
+  render(<ThoughtDetail {...props} fragment={{...fragment, body}} active="ask"/>);
+  await screen.findByText(/1 free question/);
+  expect(screen.getByText(/Long text will be shortened/)).toBeInTheDocument();
+  expect(screen.queryByText(/review text|word word/i)).toBeNull();
 });

@@ -118,8 +118,8 @@ export function AskThought({ uid, fragment, encounter, close, save }: Props) {
         }} />
       {info.source && <label><input type="checkbox" checked={source} disabled={!!busy}
         onChange={e => setSource(e.target.checked)}/> Include source · {info.source}</label>}
-      <p>Only this thought and your question go to Google Gemini.</p>
-      {info.context && <details><summary>Review text{info.context.includes("[…]") ? " · shortened" : ""}</summary><p>{info.context}</p></details>}
+      <p>Only this thought{source && info.source ? ", the selected link" : ""} and your question go to Google Gemini.
+        {info.shortened && " Long text will be shortened."}</p>
       {privateLink && <p role="alert">Remove the private invitation from your question.</p>}
       {!info.context && <p>{info.source ? "Include the source above to ask about this link." : "This thought has no text to send."}</p>}
       {info.context.length > 19000 && <p role="alert">The source is too long. Leave it out to continue.</p>}
