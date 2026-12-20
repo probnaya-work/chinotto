@@ -4,6 +4,23 @@ These sections feed the **GitHub Release** description in CI (see `.github/workf
 
 Add **`## vX.Y.Z`** before you push tag **`vX.Y.Z`**.
 
+## v3.2.0
+
+Mac 3.2.0 and Windows 3.2.0 Beta 2 candidates.
+
+- Invite a contact from Sync and send a thought from its open view. Each person has an independent copy in their Record. Retrying the same send preserves one copy.
+- Ask about the open thought with Google Gemini. Only the selected context and question are included. Save an answer as a continuation.
+- Preserve the sender on received thoughts. Include invitations, blocks, reports and delivery receipts when deleting cloud account data.
+
+## v3.1.3
+
+Mac App Store build 3.1.4.
+
+- Play saved recordings from the Record list and the open recording.
+- Show on-device transcription while recording.
+- Keep the Record open through microphone and Speech Recognition permission prompts.
+- Play the splash once on startup and skip it on return from unlocking the Record.
+
 ## v3.1.2
 
 Mac App Store build 3.1.3.
