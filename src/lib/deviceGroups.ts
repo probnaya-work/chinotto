@@ -24,3 +24,4 @@ export function deviceGroups<T extends { name: string; isThisDevice: boolean }>(
   }
   return { recent, earlier };
 }
+
