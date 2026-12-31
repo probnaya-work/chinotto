@@ -78,9 +78,10 @@ uploaded.
   its archive in the store build. Earlier direct text-only archives are not supported by restore;
   verify the native picker, recovery copy and round trip before distribution.
 - Sync entitlement model confirmed: the desktop app enables sync from Sign in with Apple alone and
-  has no purchase flow and no dependency on any mobile-established entitlement (Guideline 3.1.3(b)
-  does not apply — Mac never gates a feature behind an out-of-app purchase). Core capture/search and
-  optional sync are both free on Mac; Chinotto Pro is an iOS-only purchase that unlocks sync on iOS.
+  has no purchase flow or dependency on a mobile purchase for sync. Core capture/search and
+  optional sync are both free on Mac. Prior to iPhone 3.2.0, Chinotto Pro unlocked iPhone sync.
+  From 3.2.0, sync and sharing are free on both platforms. Pro raises the account’s monthly
+  Ask with AI allowance from 5 to 300. Verify the selected store build independently of the direct download.
 - Reconcile App Store Connect privacy answers with the manifest: optional linked email/user ID,
   linked install/device information, linked user content for sync, and unlinked opt-in product
   interaction analytics. Confirm Firebase, hosting, Umami, and Apple speech-processing practices.

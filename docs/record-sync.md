@@ -1,5 +1,7 @@
 # Record continuity sync, version 1
 
+In the 3.2 store releases, optional sync and contact sharing are free. Chinotto Pro increases the account’s monthly Ask with AI allowance from 5 to 300. See [release alignment](release-alignment-3.2.md) for channel-specific provenance and qualification.
+
 This additive protocol carries authored wording history and continuation links between current iPhone and Mac clients. Capture and Find stay local. Android sync, audio transfer, encounters, holds, judgements and Returns are outside this change.
 
 ## Google sign-in and Windows preview

@@ -1,10 +1,11 @@
-App Review submission — Mac 3.1.0 (build 3.1.0), 15 November 2026. Uploaded and selected; Waiting for Review, manual release.
-Publish with the matching app release after device acceptance; plans and prices come from the app.
+Mac App Store 3.2.0 (build 3.2.0) — en-US listing read back from App Store Connect on 31 December 2026.
+The recovered release source is recorded in the release notes and alignment evidence. Verify the intended source and build before reusing this copy for another submission.
 
-Promotional Text (copied from Mac 3.0.2):
+Promotional Text
+
 A private record of thoughts, encounters, and what continues between them. Capture instantly, no folders or projects. Local-first, optional sync to iPhone.
 
-Chinotto — Mac description
+Description
 
 A private record of thoughts, encounters, and what continues between them.
 
@@ -14,6 +15,20 @@ Every moment keeps its date. Continue adds a new moment dated now. Correct chang
 
 Choose dark, warm light or the system appearance. Adjust text size and lift contrast in bright light. Optional Touch ID or Mac-password protection keeps reading behind system authentication while leaving blank capture available.
 
-Capture, reading, Find and local audio playback need no subscription. Optional sync between iPhone and Mac uses Sign in with Apple. Sync is free on Mac; iPhone sync uses Chinotto Pro. Words, dates, Lines and wording history travel through the cloud. Original recordings stay on the device that captured them. Available iPhone plans and prices are shown before purchase.
+Sync your Record across Mac and iPhone for free with Sign in with Apple. Your words, dates, Lines and wording history travel with you. Original recordings stay on the device that captured them.
+
+Send a thought to someone you know. It appears in their Record, and each of you can keep writing independently. An invitation connects two people without sharing the rest of either Record.
+
+Ask with AI lets you ask a question where you wrote the thought. When you choose to send it, the selected text and your question go to Google Gemini, along with a source link if you include one. Read the reply under the thought and decide whether to save it.
+
+Ask with AI includes 5 free questions each month. A Record with Chinotto Pro includes 300. Capture, reading, search, audio playback, sync and sharing stay free.
 
 Keep a portable archive of text, dates, wording history, links and original audio. Preview and restore a Chinotto archive without duplicating moments already in your Record.
+
+What’s New
+
+Send a thought directly to a contact’s Record. You each keep your own copy.
+
+Ask with AI now answers under the thought. Save a reply as a continuation if you want to come back to it.
+
+Sync is free across Mac and iPhone. Earlier device registrations are grouped separately. Sync also preserves line breaks and protects existing text when you connect a device.

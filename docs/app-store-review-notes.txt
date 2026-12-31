@@ -1,20 +1,21 @@
-Chinotto 3.1.1 — Mac App Review notes
+Mac App Store 3.2.0 (build 3.2.0) — App Review notes read back on 31 December 2026.
+Maintainer note: these are the selected store version’s reviewer instructions. Verify the paths on the signed build and confirm the intended source commit before another submission.
 
-Chinotto is a private, local-first thinking tool. Text and voice capture, reading, Find, Lines, correction history, local audio playback, archive export and restore work offline without an account. No demo account is required. Mac has no purchase flow; optional sync is also free on Mac. Chinotto Pro is an iPhone-only purchase for enabling sync on iPhone.
+Chinotto 3.2.0 for macOS
 
-Settings: press Command-comma or use Settings from the menu-bar menu. Optional sync is under sync → set up → continue with apple. This presents a native AuthenticationServices system panel without a browser redirect. Current clients sync words, dates, continuation links and correction history; original audio remains on the device that recorded it.
+Start offline by typing a short thought and pressing Return. Open the thought in the Record. Text capture, voice, playback, Find, Lines, correction history and archives need no account or purchase.
 
-New in this version:
-- Click the Chinotto menu-bar icon to open a compact 392 pt capture panel. It grows downward while typing, keeps the keyboard and voice hints on one row, and uses public AppKit/Core Animation APIs for its lower rounded corners and shadow. The WebKit view remains opaque and private macOS APIs remain disabled.
+Optional accounts
+Press Command-comma and choose sync → set up → continue with apple. Use an Apple Account on the review Mac. This uses the native AuthenticationServices panel. There is no separate password, approval step, demo account or invitation required. Mac has no purchase flow. Sync and sharing are free.
 
-Record capabilities:
-- Settings → device protection → turn on enables optional Touch ID or Mac-password authentication for reading. Blank capture stays available while reading is locked. This is an access lock; it does not add encryption to the database or exported archives.
-- Settings → appearance offers dark/light/system, text size and lift contrast.
-- Settings → the record → export it creates a portable ZIP. Under restore from archive, choose archive opens the macOS file picker. The app validates the ZIP and shows a preview before a separate restore action. It merges into the existing Record, skips existing moments and keeps a recovery copy. Use an archive exported by a current Chinotto iPhone or Mac client; older Mac text-only exports are unsupported.
-- Find is available from capture. Continue adds a moment dated now; Correct keeps the original date and earlier wording.
+Ask with AI
+Open a thought with text and select ask with AI. Enter a question and choose send to Google Gemini. The app explains what will be sent before sending. Only the selected text, the question and any explicitly included source link are sent. Try saving a reply to continue the thought or reporting a reply. The free allowance is 5 questions per month. A linked Pro account has a total of 300. These features can be tested using the free allowance.
 
-Close/reopen: closing the main window keeps the menu-bar app running. Click the menu-bar icon for the capture panel. Reopen the main window from the menu-bar menu, Dock icon, Window → Open Chinotto, or Command-Shift-K. Quit Chinotto is in the menu-bar menu. Option-Space starts voice capture. Microphone and speech permissions are requested only when voice is used, and the recording surface shows its state. Speech recognition is on device only; original recordings remain local.
+Private sharing
+Use two different accounts. Choose Settings → sync → manage → contacts & invitations, or open a thought and select send to contact. Select invite someone, enter a display name and copy the invitation link. On the second Mac, choose use invitation, paste the link, review it and accept. No thought is sent by accepting. On the first Mac, open a thought, select send to contact, pick the recipient and confirm. The copy appears in the second Record. The sender and recipient can edit independently. Contacts can be removed, blocked or reported under contacts & invitations.
 
-Account deletion: after enabling sync, Settings → account → delete the cloud account → delete for good. This removes the cloud copy and disconnects devices; local Records remain available offline.
+Close/reopen: closing the main window keeps the menu-bar app running. Click the menu-bar icon for the capture panel. Reopen the main window from the menu-bar menu, Dock icon, Window → Open Chinotto, or Command-Shift-K. Quit Chinotto is in the menu-bar menu. Option-Space starts voice capture. Microphone and speech permissions are requested only when voice is used. Speech recognition is on device only and original recordings remain local.
 
-The Mac App Store build uses App Sandbox, an opaque menu-bar capture window, native Sign in with Apple, user-selected archive panels and a bundled meaning model. It has no self-updater or runtime model download; app updates come through the Mac App Store.
+Account deletion: after enabling sync, Settings → account → delete the cloud account → delete for good. This removes the cloud copy and disconnects devices. Local Records remain available offline.
+
+The Mac App Store build uses App Sandbox, an opaque WebKit view in the menu-bar panel, native Sign in with Apple, user-selected archive panels and a bundled meaning model. The panel's rounded corners and shadow use public AppKit/Core Animation APIs. App updates come through the Mac App Store.
