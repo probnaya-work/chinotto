@@ -14,10 +14,11 @@ Structure can come later — when you revisit.
 
 Local-first on macOS. Optional text sync with Chinotto on iPhone when you enable it in Settings. Sync is free in the Mac App Store release and on iPhone from 3.2.0. Older iPhone builds may require Pro. Original audio stays local. In the current store releases, sharing a thought is free and Ask with AI includes 5 questions a month, or 300 with Chinotto Pro.
 
-## Download (macOS)
+## Download
 
 - [Mac App Store](https://apps.apple.com/us/app/chinotto-thought-record/id6763830030) — Mac 3.2.0 as of 31 December 2026
-- [GitHub Releases](https://github.com/probnaya-work/chinotto/releases/latest) — direct-download builds (3.1.2 as of 31 December 2026)
+- [GitHub Releases](https://github.com/probnaya-work/chinotto/releases/latest) — direct macOS download (3.1.2 as of 31 December 2026)
+- [Windows x64 beta](https://github.com/probnaya-work/chinotto/releases/tag/windows-beta-3.1.2.1) — 3.1.2 Beta 1
 
 ## Features
 
@@ -51,5 +52,5 @@ Direct-download builds check [GitHub Releases](https://github.com/probnaya-work/
 
 ## Related
 
-- [Chinotto mobile](https://github.com/probnaya-work/chinotto-mobile) — iOS companion for capture on the go
+- [Chinotto mobile](https://github.com/probnaya-work/chinotto-mobile) — iPhone companion and Android closed testing
 - [Chinotto website](https://github.com/probnaya-work/chinotto-site) — product information

@@ -16,7 +16,7 @@ The current Record stores **fragments** with immutable capture times, correction
 
 SQLite on your machine is the source of truth for capture and search. Entry text is not sent to analytics.
 
-**Optional sync:** when Firebase is configured and you sign in with Apple, text can sync with Chinotto on iPhone. Current clients also sync correction history and continuation links through additive [Record metadata](record-sync.md). Original audio remains local. Sync is not required for core use.
+**Optional sync:** when Firebase is configured and you sign in, text can sync across compatible devices. The Mac App Store build supports Sign in with Apple; configured direct macOS and Windows builds can use Google sign-in. Sync is free in the current Mac and iPhone store releases. Current clients also sync correction history and continuation links through additive [Record metadata](record-sync.md). Original audio remains local. Sync is not required for core use.
 
 ## Project layout
 
@@ -34,7 +34,7 @@ The UI calls Rust via Tauri `invoke()`. Core flows: capture and list fragments, 
 
 ## Updates
 
-Production builds check [GitHub Releases](https://github.com/probnaya-work/chinotto/releases/latest) for signed in-app updates.
+Direct-download macOS builds check [GitHub Releases](https://github.com/probnaya-work/chinotto/releases/latest) for signed in-app updates. Mac App Store builds update through the store. Windows beta distribution is tracked separately.
 
 
 ## Optional device protection
