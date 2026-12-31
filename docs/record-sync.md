@@ -1,5 +1,7 @@
 # Record continuity sync, version 1
 
+**Release state (31 December 2026).** This document describes the earlier repository implementation. In the 3.2 store releases, optional sync and sharing are free, and Pro increases the AI question allowance. The earlier purchase-gated iPhone source remains on public main until the store source is reconciled.
+
 This additive protocol carries authored wording history and continuation links between current iPhone and Mac clients. Capture and Find stay local. Android sync, audio transfer, encounters, holds, judgements and Returns are outside this change.
 
 ## Google sign-in and Windows preview

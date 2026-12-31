@@ -4,6 +4,14 @@ These sections feed the **GitHub Release** description in CI (see `.github/workf
 
 Add **`## vX.Y.Z`** before you push tag **`vX.Y.Z`**.
 
+## Mac App Store 3.2.0 (build 3.2.0)
+
+App Store Connect reports `READY_FOR_SALE` on 31 December 2026. The direct Mac download remains 3.1.2 and Windows remains 3.1.2 Beta 1. This entry records the store release. See [release alignment](release-alignment-3.2.md) for source provenance and remaining qualification.
+
+- Send a thought to a contact’s Record as an independent copy.
+- Ask with AI answers under the thought. Save a reply as a continuation. Five questions per month are free, with 300 available on a Pro account.
+- Free sync across current Mac and iPhone releases. Earlier device registrations are grouped separately. Sync preserves line breaks and protects existing text when connecting a device.
+
 ## v3.1.2
 
 Mac App Store build 3.1.3.
