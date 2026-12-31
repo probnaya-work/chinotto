@@ -5,10 +5,10 @@ App Store Connect and public Git references were read back on 31 December 2026. 
 | Distribution | Observed version / build | Source evidence |
 | --- | --- | --- |
 | [Mac App Store](https://apps.apple.com/us/app/chinotto-thought-record/id6763830030) | 3.2.0 / 3.2.0, `READY_FOR_SALE`, build `VALID` | Signed local package matches its recorded SHA-256 and embedded versions. The exact 290-file source archive used by the recorded MAS build was recovered. Reconstructed source commit `921ffca382dc1a25a77f6dff903713462a8ca187`, based on `a05fdfd0ff50edcd043a0613d523dacf2cebeb6b` with one archived blank line. |
-| [iPhone and Apple Watch](https://apps.apple.com/us/app/chinotto/id6761345307) | 3.2.1 / 77, `READY_FOR_SALE`, build `VALID` | Local IPA SHA-256 matches accepted upload receipt, `41ff528505d0dee5d19916001be4b13d817ffd2c8cf97c3d4c57bc36c211dc81`. The build-75 snapshot and build-77 delta recovered the 648-file source tree. Reconstructed source commit `21722ae99ed97d2097ab424a2c37e51dc84f5c6c`, with the documented pre-archive OTA note restored. |
+| [iPhone and Apple Watch](https://apps.apple.com/us/app/chinotto/id6761345307) | 3.2.1 / 77, `READY_FOR_SALE`, build `VALID` | Local IPA SHA-256 matches accepted upload receipt, `41ff528505d0dee5d19916001be4b13d817ffd2c8cf97c3d4c57bc36c211dc81`. The build-75 snapshot and build-77 delta recovered the 648-file source tree. Public recovered client source commit `826cf1d1115c30f29f0d8dd47e8a9b14b9d900db`, with the documented pre-archive OTA note restored. The separately operated server source is maintained privately. |
 | [GitHub Mac DMG](https://github.com/probnaya-work/chinotto/releases/tag/v3.1.2) | 3.1.2 | Annotated tag dereferences to `3817c565a50eddd38d2d1dd251ff40dc74410adb`; [successful release workflow](https://github.com/probnaya-work/chinotto/actions/runs/49175279762) has the same SHA. |
 | [Windows beta](https://github.com/probnaya-work/chinotto/releases/tag/windows-beta-3.1.2.1) | 3.1.2 Beta 1 | Tag and release target `28ae91973c4f5c4451a8509cc39f9b82ae774109`. |
-| iPhone (previous releases) | 3.2.0 / 75; 3.1.5 / 64 | App Store Connect confirms both selected builds. Recovered build-75 source commit `01388497b258f56e113abc5bf0ff27e232404110`. The earlier 3.1.5 release branch is `0eff0e85b41a2859368dc60bf9271aa093330949` with version/build 3.1.5/64. Exact 3.1.5 signed-build source remains unverified. |
+| iPhone (previous releases) | 3.2.0 / 75; 3.1.5 / 64 | App Store Connect confirms both selected builds. Recovered build-75 client source commit `f6331833f700fa430fa0e93df20b20946b59d21d`. The earlier 3.1.5 release branch is `0eff0e85b41a2859368dc60bf9271aa093330949` with version/build 3.1.5/64. Exact 3.1.5 signed-build source remains unverified. |
 | Android | Closed testing | The 20 December candidate checks identify 1.0.0 (17), with 16 then on the closed track. Current Play build and its source SHA remain unverified. |
 
 Read-only GitHub comparison confirmed desktop main `0ab075372d73fc122986e7f6539f73c9dc7bc0cd` (3.1.2), beta `56add6a733a3c41084ad49eac17be838a202109d` (3.2.0 candidate), mobile main `0ade96246fbcf6a59d43e93b9f0336026f5f2562` (3.1.5) and website main `4ba7f5ca7d8b2595251b736ed0322e034c5fe472`. These were the public repository references before reconciliation. The local recovered commits above preserve the archived build inputs.
@@ -20,8 +20,8 @@ The 20 December desktop RC record ties the earlier direct Mac and Windows Beta 2
 - [x] Verify selected store marketing versions, build numbers and processing state with read-only App Store Connect metadata.
 - [x] Recover both store build input trees using the retained source archives and historical build commands.
 - [ ] Reproduce the signed binaries with the original build environment and signing context if byte-for-byte binary reproduction is required.
-- [x] Reconcile client source and regression coverage into the dedicated local release branches.
-- [ ] Approve eventual merge of the reconciled branches.
+- [x] Reconcile client source and regression coverage into the dedicated release branches.
+- [x] Prepare the client-only source trees for publication with no distribution or deployment changes.
 - [x] Read-only Firestore index metadata confirms the `entries.record` single-field indexing exemption and no composite indexes.
 - [ ] Verify production Firestore rules and deployed account linking and AI allowance service read-only. Use an emulator or isolated test project for writes.
 - [x] Qualify recovered client source through the mobile paywall paths (`monetization/syncAccessPolicy.ts`, `paywallConfig.ts`, `sync/firestoreSyncAccessMirror.ts`) in the actual 3.2 source. Sync must not depend on RevenueCat or subscription hydration; authentication, account deletion and device removal guards still apply.
@@ -74,7 +74,7 @@ These runs on macOS establish source-level compatibility within the covered case
 
 1. Preserve the recovered store input commits and review the local reconciliation branches, including the build-77 OTA runtime and the pnpm lockfile correction.
 2. Rerun the signed-device matrix using isolated accounts. Review the committed transition, schema-upgrade and native subscription regression coverage.
-3. Review documentation together with the recovered source. Desktop pull requests currently trigger Firebase Hosting previews, so a safe review/merge path requires separate approval. Keep the website branch deployment guard through review; a main merge deploys the site.
+3. Update public source by fast-forward with no desktop pull request, release tags or uploads. The website has a dedicated Vercel guard for the source-only update. Re-enabling production deployment is a separate release decision.
 4. Approve direct Mac and Windows candidates separately. Verify upgrade, signing/notarization, package checksums and release provenance before creating any new release tags or publishing. Android closed testing is a separate channel.
 
 This verification authorizes no release, deployment or store submission.
